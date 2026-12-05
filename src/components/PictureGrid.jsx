@@ -141,7 +141,7 @@ function getLegendMeta(paramId, rhLevel, windLevel) {
   } else if (paramId === "wind") {
     const is200 = String(windLevel) === "200";
     title = `${grp.label} (${windLevel === "10m" ? "10m" : `${windLevel} hPa`})`;
-    if (is200) ticks = [0, 15, 30, 50, 75];
+    if (is200 && grp.ticks200) ticks = grp.ticks200;
   }
   return {
     title,
@@ -239,6 +239,10 @@ export default function PictureGrid({
   isMultiDomain,
   domainsInfo,
   pointRows = [],
+  minHour = 0,
+  maxHour = 24,
+  opacity = 0.84,
+  onChangeOpacity,
   useWita = false,
   theme = "dark",
   cacheTag,
@@ -251,9 +255,22 @@ export default function PictureGrid({
   const [vectorMode, setVectorMode] = useState("stream");
   const [basemapMode, setBasemapMode] = useState("auto"); // "auto" | "osm" | "satellite"
   const [hourStep, setHourStep] = useState(3);
-  const [selectedHour, setSelectedHour] = useState(6);
+  const [selectedHour, setSelectedHour] = useState(() =>
+    Math.max(minHour, Math.min(maxHour, minHour + 6)),
+  );
+  const [localOpacity, setLocalOpacity] = useState(opacity);
   const [lightboxIdx, setLightboxIdx] = useState(null);
   const [downloadingId, setDownloadingId] = useState(null);
+
+  const effectiveOpacity = onChangeOpacity ? opacity : localOpacity;
+  const handleOpacityInput = (val) => {
+    if (onChangeOpacity) onChangeOpacity(val);
+    else setLocalOpacity(val);
+  };
+
+  useEffect(() => {
+    setSelectedHour((prev) => Math.max(minHour, Math.min(maxHour, prev)));
+  }, [minHour, maxHour]);
 
   const activeParam =
     PARAM_GROUPS.find((p) => p.id === paramId) || PARAM_GROUPS[0];
@@ -271,10 +288,13 @@ export default function PictureGrid({
         : "light"
       : basemapMode;
 
+  const count1h = Math.max(1, maxHour - minHour + 1);
+  const count3h = Math.floor((maxHour - minHour) / 3) + 1;
+
   let cards = [];
 
   if (viewMode === "hourly") {
-    for (let fh = 0; fh <= 24; fh += hourStep) {
+    for (let fh = minHour; fh <= maxHour; fh += hourStep) {
       const pt = pointRows.find((r) => r.forecast_hour === fh);
       cards.push({
         id: `hr-${fh}`,
@@ -406,7 +426,7 @@ export default function PictureGrid({
     };
   };
 
-  // Export gambar komposit PNG (Basemap + Overlay WRF + Pin + Title + Colorbar Legend)
+  // Export gambar komposit PNG (Basemap + Overlay WRF sesuai Opasitas + Pin + Title + Colorbar Legend)
   const handleDownloadCard = async (e, card) => {
     if (e) e.stopPropagation();
     if (downloadingId) return;
@@ -448,11 +468,11 @@ export default function PictureGrid({
         });
       }
 
-      // 2. Gambar overlay WRF
+      // 2. Gambar overlay WRF mengikuti opasitas aktif
       const overlayImg = await loadCorsImage(card.url);
       if (overlayImg) {
         ctx.save();
-        ctx.globalAlpha = 0.84;
+        ctx.globalAlpha = effectiveOpacity;
         ctx.drawImage(overlayImg, 0, 0, MAP_SIZE, MAP_SIZE);
         ctx.restore();
       }
@@ -553,7 +573,6 @@ export default function PictureGrid({
       ctx.lineTo(MAP_SIZE, fy);
       ctx.stroke();
 
-      // Judul & Subjudul di sisi kiri footer
       ctx.fillStyle = isDark ? "#e5e9f0" : "#111827";
       ctx.font = "700 22px Inter, Aptos, sans-serif";
       ctx.textBaseline = "top";
@@ -563,7 +582,6 @@ export default function PictureGrid({
       ctx.font = "500 17px Inter, Aptos, sans-serif";
       ctx.fillText(`${card.subtitle} (${card.badge})`, 24, fy + 56);
 
-      // Colorbar Legend di sisi kanan footer
       const leg = card.legend || activeLegend;
       const barW = 360;
       const barH = 14;
@@ -590,7 +608,6 @@ export default function PictureGrid({
       ctx.lineWidth = 1;
       ctx.strokeRect(barX, barY, barW, barH);
 
-      // Ticks angka di bawah colorbar
       const ticks = leg.ticks || [];
       ctx.fillStyle = isDark ? "#9aa5b4" : "#4b5563";
       ctx.font = "600 14px Inter, Aptos, sans-serif";
@@ -602,7 +619,6 @@ export default function PictureGrid({
         ctx.fillText(String(t), tx, barY + barH + 8);
       });
 
-      // Trigger unduhan PNG
       canvas.toBlob((blob) => {
         if (!blob) return;
         const blobUrl = URL.createObjectURL(blob);
@@ -615,7 +631,6 @@ export default function PictureGrid({
         setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
       }, "image/png");
     } catch {
-      // Fallback langsung buka URL overlay bila diblokir browser
       window.open(card.url, "_blank", "noopener,noreferrer");
     } finally {
       setDownloadingId(null);
@@ -643,12 +658,13 @@ export default function PictureGrid({
           key={card.url}
           src={card.url}
           alt={card.title}
+          className="pic-overlay-img"
           loading={isLightbox ? "eager" : "lazy"}
           onError={(e) => {
-            e.currentTarget.style.opacity = "0";
+            e.currentTarget.classList.remove("is-loaded");
           }}
           onLoad={(e) => {
-            e.currentTarget.style.opacity = "0.84";
+            e.currentTarget.classList.add("is-loaded");
           }}
           style={{
             position: "relative",
@@ -657,7 +673,6 @@ export default function PictureGrid({
             height: "100%",
             objectFit: "fill",
             display: "block",
-            opacity: 0,
           }}
         />
         <StaticBasemap bounds={domBounds} layerKey={basemapKey} mode="ref" />
@@ -706,7 +721,10 @@ export default function PictureGrid({
   };
 
   return (
-    <section className="picture-workspace">
+    <section
+      className="picture-workspace"
+      style={{ "--pic-overlay-opacity": effectiveOpacity }}
+    >
       {/* Toolbar Kontrol Picture-by-Picture */}
       <div className="pic-toolbar">
         <div className="pic-toolbar-row">
@@ -716,7 +734,7 @@ export default function PictureGrid({
               className={viewMode === "hourly" ? "seg-btn active" : "seg-btn"}
               onClick={() => setViewMode("hourly")}
             >
-              Tiap Jam
+              Tiap Parameter
             </button>
             <button
               type="button"
@@ -766,7 +784,24 @@ export default function PictureGrid({
             ))}
           </div>
 
-          {/* Hanya muncul di baris atas saat mode "Semua Parameter" karena memuat layer angin */}
+          {/* Kontrol Opasitas Live di Menu Picture */}
+          <label className="sublevel-strip mono">
+            Opasitas {Math.round(effectiveOpacity * 100)}%
+            <input
+              type="range"
+              min={0.2}
+              max={1}
+              step={0.05}
+              value={effectiveOpacity}
+              onChange={(e) => handleOpacityInput(Number(e.target.value))}
+              style={{
+                width: 76,
+                accentColor: "var(--accent)",
+                cursor: "pointer",
+              }}
+            />
+          </label>
+
           {viewMode === "matrix" && (
             <div className="seg-group">
               <button
@@ -797,14 +832,14 @@ export default function PictureGrid({
                 className={hourStep === 1 ? "seg-btn active" : "seg-btn"}
                 onClick={() => setHourStep(1)}
               >
-                Tiap 1 Jam (25)
+                Tiap 1 Jam ({count1h})
               </button>
               <button
                 type="button"
                 className={hourStep === 3 ? "seg-btn active" : "seg-btn"}
                 onClick={() => setHourStep(3)}
               >
-                Tiap 3 Jam (9)
+                Tiap 3 Jam ({count3h})
               </button>
             </div>
           ) : (
@@ -812,8 +847,8 @@ export default function PictureGrid({
               <span>Jam +{String(selectedHour).padStart(2, "0")}j</span>
               <input
                 type="range"
-                min={0}
-                max={24}
+                min={minHour}
+                max={maxHour}
                 step={1}
                 value={selectedHour}
                 onChange={(e) => setSelectedHour(Number(e.target.value))}
@@ -896,7 +931,6 @@ export default function PictureGrid({
               </div>
             )}
 
-            {/* Colorbar Legend Aktif untuk Seluruh Kartu di Grid */}
             <div className="pic-legend-strip">
               <div className="pic-legend-meta">
                 <strong>{activeLegend.title}</strong>
@@ -963,7 +997,6 @@ export default function PictureGrid({
               </div>
             </div>
 
-            {/* Mini Legend di Bawah Setiap Kartu saat Mode "Semua Parameter" */}
             {viewMode === "matrix" && c.legend && (
               <div className="pic-card-legend">
                 <div
@@ -993,6 +1026,25 @@ export default function PictureGrid({
                 <span className="mono">{cards[lightboxIdx].subtitle}</span>
               </div>
               <div className="lightbox-actions">
+                <label
+                  className="sublevel-strip mono"
+                  style={{ marginRight: 4 }}
+                >
+                  Opasitas
+                  <input
+                    type="range"
+                    min={0.2}
+                    max={1}
+                    step={0.05}
+                    value={effectiveOpacity}
+                    onChange={(e) => handleOpacityInput(Number(e.target.value))}
+                    style={{
+                      width: 68,
+                      accentColor: "var(--accent)",
+                      cursor: "pointer",
+                    }}
+                  />
+                </label>
                 <button
                   type="button"
                   className="play-btn"

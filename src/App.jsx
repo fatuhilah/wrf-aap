@@ -257,8 +257,21 @@ export default function App() {
           .order("pressure_hpa", { ascending: false }),
       ]);
 
-      setAllPoints(pts || []);
+      const safePts = pts || [];
+      setAllPoints(safePts);
       setAllSoundings(snds || []);
+
+      // Otomatis arahkan slider ke jam UTC terdekat saat ini di dalam jendela run aktif
+      if (safePts.length) {
+        const nowMs = Date.now();
+        const nearest = safePts.reduce((best, r) =>
+          Math.abs(new Date(r.valid_time_utc).getTime() - nowMs) <
+          Math.abs(new Date(best.valid_time_utc).getTime() - nowMs)
+            ? r
+            : best,
+        );
+        setActiveHour(nearest.forecast_hour);
+      }
     } finally {
       setLoading(false);
       setDataReady(true);
@@ -268,15 +281,6 @@ export default function App() {
   useEffect(() => {
     fetchWrfData();
   }, [fetchWrfData]);
-
-  // Animasi Play/Pause Timeline Peta
-  useEffect(() => {
-    if (!isPlaying) return;
-    const id = setInterval(() => {
-      setActiveHour((h) => (h >= 24 ? 0 : h + 1));
-    }, 950);
-    return () => clearInterval(id);
-  }, [isPlaying]);
 
   const stationPoints = useMemo(
     () => allPoints.filter((r) => r.station_code === activeStation),
@@ -288,6 +292,36 @@ export default function App() {
     [allSoundings, activeStation],
   );
 
+  // Rentang jam dinamis (+00..+24 pada run 24j atau +06..+30 pada run 30j)
+  const minHour = useMemo(() => {
+    if (manifest?.start_fhour != null) return Number(manifest.start_fhour);
+    if (stationPoints.length) return stationPoints[0].forecast_hour;
+    return 0;
+  }, [manifest, stationPoints]);
+
+  const maxHour = useMemo(() => {
+    if (manifest?.end_fhour != null) return Number(manifest.end_fhour);
+    if (stationPoints.length)
+      return stationPoints[stationPoints.length - 1].forecast_hour;
+    return 24;
+  }, [manifest, stationPoints]);
+
+  const scrubberTicks = useMemo(() => {
+    const arr = [];
+    for (let h = minHour; h <= maxHour; h += 3) arr.push(h);
+    if (arr[arr.length - 1] !== maxHour) arr.push(maxHour);
+    return arr;
+  }, [minHour, maxHour]);
+
+  // Animasi Play/Pause Timeline Peta mengikuti minHour..maxHour
+  useEffect(() => {
+    if (!isPlaying) return;
+    const id = setInterval(() => {
+      setActiveHour((h) => (h >= maxHour ? minHour : h + 1));
+    }, 950);
+    return () => clearInterval(id);
+  }, [isPlaying, minHour, maxHour]);
+
   const currentRow = useMemo(
     () =>
       stationPoints.find((r) => r.forecast_hour === activeHour) ||
@@ -298,6 +332,11 @@ export default function App() {
 
   const activeParam =
     PARAM_GROUPS.find((p) => p.id === paramId) || PARAM_GROUPS[0];
+  const activeLegendTicks =
+    paramId === "wind" && String(windLevel) === "200" && activeParam.ticks200
+      ? activeParam.ticks200
+      : activeParam.ticks;
+
   const layerFileId = resolveLayerFileId(
     paramId,
     rhLevel,
@@ -349,7 +388,7 @@ export default function App() {
             <div>
               <div className="brand-title">Samarinda & APT Pranoto (WALS)</div>
               <div className="brand-sub mono">
-                WRF-ARW v4 · Nested 9km / 3km / 1km · Full UTC
+                WRF-ARW v4 · Nested 9km / 3km / 1km · ©️ 2026 Fatuh Hidayatullah
               </div>
             </div>
           </div>
@@ -440,8 +479,8 @@ export default function App() {
             <div className="status-strip">
               <span>
                 Koordinat {stationMeta.short}:{" "}
-                {Math.abs(stationMeta.lat).toFixed(2)}°LS,{" "}
-                {stationMeta.lon.toFixed(2)}°BT
+                {Math.abs(stationMeta.lat).toFixed(4)}°LS,{" "}
+                {stationMeta.lon.toFixed(4)}°BT
               </span>
             </div>
           </div>
@@ -527,18 +566,19 @@ export default function App() {
             )}
 
             <div className="metric-tile">
-              <div className="metric-label">Labilitas & Shear</div>
+              <div className="metric-label">Labilitas Konvektif</div>
               <div className="metric-value mono">
                 {currentRow?.mcape_jkg?.toFixed(0) ?? "0"} J/kg
               </div>
               <div className="metric-sub mono">
-                LLWS {currentRow?.llws_kt?.toFixed(1) ?? "—"} kt · KI{" "}
-                {currentRow?.k_index?.toFixed(1) ?? "—"}
+                CIN {currentRow?.mcin_jkg?.toFixed(0) ?? "0"} · LI{" "}
+                {currentRow?.lifted_index?.toFixed(1) ?? "—"} · KI{" "}
+                {currentRow?.k_index?.toFixed(0) ?? "—"}
               </div>
             </div>
 
             <div className="metric-tile">
-              <div className="metric-label">Kabut & Dasar Awan</div>
+              <div className="metric-label">Kabut, Plafon & Shear</div>
               <div className="metric-value mono">
                 <span
                   className={`risk-tag risk-${currentRow?.fog_risk || "LOW"}`}
@@ -550,7 +590,8 @@ export default function App() {
                 LCL{" "}
                 {currentRow?.lcl_ft
                   ? `${Math.round(currentRow.lcl_ft)} ft`
-                  : "—"}
+                  : "—"}{" "}
+                · LLWS {currentRow?.llws_kt?.toFixed(0) ?? "—"} kt
               </div>
             </div>
           </div>
@@ -621,7 +662,7 @@ export default function App() {
                       Opasitas
                       <input
                         type="range"
-                        min={0.25}
+                        min={0.2}
                         max={1}
                         step={0.05}
                         value={opacity}
@@ -764,14 +805,14 @@ export default function App() {
                       }}
                     />
                     <div className="legend-ticks mono">
-                      {activeParam.ticks.map((t) => (
+                      {activeLegendTicks.map((t) => (
                         <span key={t}>{t}</span>
                       ))}
                     </div>
                   </div>
                 </div>
 
-                {/* Scrubber Jam +00 s/d +24 */}
+                {/* Scrubber Jam Dinamis (+00..+24 atau +06..+30) */}
                 <div className="timeline-bar">
                   <button
                     type="button"
@@ -785,8 +826,8 @@ export default function App() {
                   <div className="scrubber-wrap">
                     <input
                       type="range"
-                      min={0}
-                      max={24}
+                      min={minHour}
+                      max={maxHour}
                       step={1}
                       value={activeHour}
                       onChange={(e) => {
@@ -795,7 +836,7 @@ export default function App() {
                       }}
                     />
                     <div className="scrubber-ticks mono">
-                      {[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => (
+                      {scrubberTicks.map((h) => (
                         <span key={h}>+{String(h).padStart(2, "0")}j</span>
                       ))}
                     </div>
@@ -814,7 +855,7 @@ export default function App() {
               </div>
             </section>
 
-            {/* 2. TREN PARAMETER LENGKAP 24 JAM (SEMUA TAMPIL SEKALIGUS) */}
+            {/* 2. TREN PARAMETER & REKAP EKSTREM 24 JAM (8 PANEL) */}
             <section
               className="parallax-section"
               style={{
@@ -822,7 +863,7 @@ export default function App() {
               }}
             >
               <div className="section-header">
-                <h2>Tren Parameter 24 Jam — {stationMeta.name}</h2>
+                <h2>Tren Parameter & Ekstrem 24 Jam — {stationMeta.name}</h2>
               </div>
 
               <AllTrendsGrid
@@ -863,6 +904,10 @@ export default function App() {
             isMultiDomain={isMultiDomain}
             domainsInfo={domainsMap}
             pointRows={stationPoints}
+            minHour={minHour}
+            maxHour={maxHour}
+            opacity={opacity}
+            onChangeOpacity={setOpacity}
             useWita={useWita}
             theme={theme}
             cacheTag={runInfo?.init_time_utc || ""}

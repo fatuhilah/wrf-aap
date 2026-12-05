@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   COMPASS_16,
   WINDROSE_BINS,
@@ -6,6 +6,47 @@ import {
   degToCompass,
   formatShortHour,
 } from "../constants/wrfConfig";
+
+// Mini ikon indikator bentuk garis / batang di dalam badge legenda
+function LineSwatch({ color, dash = "none", isBar = false }) {
+  if (isBar) {
+    return (
+      <svg width="11" height="10" viewBox="0 0 11 10" className="swatch-svg">
+        <rect x="1" y="3" width="3.5" height="6.5" rx="0.8" fill={color} />
+        <rect x="6" y="1" width="3.5" height="8.5" rx="0.8" fill={color} />
+      </svg>
+    );
+  }
+  return (
+    <svg width="18" height="8" viewBox="0 0 18 8" className="swatch-svg">
+      <line
+        x1="1"
+        y1="4"
+        x2="17"
+        y2="4"
+        stroke={color}
+        strokeWidth="2.3"
+        strokeDasharray={dash === "none" ? undefined : dash}
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+function findExtremeRow(rows, getter, mode = "max") {
+  let bestRow = null;
+  let bestVal = null;
+  rows.forEach((r) => {
+    const raw = getter(r);
+    if (raw == null || !Number.isFinite(Number(raw))) return;
+    const val = Number(raw);
+    if (bestVal == null || (mode === "max" ? val > bestVal : val < bestVal)) {
+      bestVal = val;
+      bestRow = r;
+    }
+  });
+  return { row: bestRow, val: bestVal };
+}
 
 // ============================================================================
 // HELPER WIND BARB METEOROLOGI (STANDAR WMO DALAM KNOT)
@@ -97,7 +138,7 @@ export function WindBarbGlyph({ x, y, wspdKt = 0, wdirDeg = 0, size = 22 }) {
 }
 
 // ============================================================================
-// 1. SEMUA GRAFIK TREN PARAMETER 24 JAM (TANPA DROPDOWN, FULL UTC)
+// 1. SEMUA GRAFIK TREN & TABEL EKSTREM 24 JAM (8 PANEL SIMETRIS, FULL UTC)
 // ============================================================================
 export function AllTrendsGrid({
   rows = [],
@@ -107,6 +148,173 @@ export function AllTrendsGrid({
   stationCode,
 }) {
   const [hoverIdx, setHoverIdx] = useState(null);
+
+  // Perhitungan 7 baris Rekap Ekstrem & Indeks Atmosfer 24 Jam (Panel 8)
+  const extremesSummary = useMemo(() => {
+    if (!rows.length) return [];
+
+    const hasRunway = rows.some((r) => r.rwy_crosswind_kt != null);
+    const peakCw = findExtremeRow(rows, (r) => r.rwy_crosswind_kt, "max");
+    const peakGust = findExtremeRow(rows, (r) => r.wgust_10m_kt, "max");
+    const peakLlws = findExtremeRow(rows, (r) => r.llws_kt, "max");
+    const minLcl = findExtremeRow(rows, (r) => r.lcl_ft, "min");
+    const peakCape = findExtremeRow(rows, (r) => r.mcape_jkg, "max");
+    const peakUpdraft = findExtremeRow(rows, (r) => r.max_updraft_ms, "max");
+    const minCin = findExtremeRow(rows, (r) => r.mcin_jkg, "min");
+    const peakKi = findExtremeRow(rows, (r) => r.k_index, "max");
+    const peakPwat = findExtremeRow(rows, (r) => r.pwat_mm, "max");
+
+    const list = [];
+
+    // 1. Puncak Crosswind (WALS) atau Puncak Gust 10m (SMD)
+    if (hasRunway) {
+      const v = peakCw.val;
+      const lvl =
+        v == null ? "safe" : v >= 20 ? "high" : v >= 12 ? "warn" : "safe";
+      list.push({
+        key: "xwind",
+        label: "Puncak Crosswind RWY",
+        value: v != null ? `${v.toFixed(1)} kt` : "—",
+        sub:
+          peakCw.row?.wgust_10m_kt != null
+            ? `Gust ${peakCw.row.wgust_10m_kt.toFixed(0)} kt`
+            : "",
+        row: peakCw.row,
+        level: lvl,
+        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+      });
+    } else {
+      const v = peakGust.val;
+      const lvl =
+        v == null ? "safe" : v >= 25 ? "high" : v >= 15 ? "warn" : "safe";
+      list.push({
+        key: "gust",
+        label: "Puncak Hembusan Gust",
+        value: v != null ? `${v.toFixed(1)} kt` : "—",
+        sub:
+          peakGust.row?.wspd_10m_kt != null
+            ? `10m ${peakGust.row.wspd_10m_kt.toFixed(0)} kt`
+            : "",
+        row: peakGust.row,
+        level: lvl,
+        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+      });
+    }
+
+    // 2. Puncak Low-Level Wind Shear (LLWS)
+    {
+      const v = peakLlws.val;
+      const lvl =
+        v == null ? "safe" : v >= 15 ? "high" : v >= 10 ? "warn" : "safe";
+      list.push({
+        key: "llws",
+        label: "Puncak Wind Shear (LLWS)",
+        value: v != null ? `${v.toFixed(1)} kt` : "—",
+        sub: "10m–925 hPa",
+        row: peakLlws.row,
+        level: lvl,
+        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+      });
+    }
+
+    // 3. Dasar Awan LCL Terendah
+    {
+      const v = minLcl.val;
+      const lvl =
+        v == null ? "safe" : v < 1000 ? "high" : v < 2000 ? "warn" : "safe";
+      list.push({
+        key: "lcl",
+        label: "LCL Terendah (Dasar Awan)",
+        value: v != null ? `${Math.round(v)} ft` : "—",
+        sub: minLcl.row?.fog_risk ? `Kabut ${minLcl.row.fog_risk}` : "",
+        row: minLcl.row,
+        level: lvl,
+        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+      });
+    }
+
+    // 4. Puncak MCAPE & Max Updraft
+    {
+      const cVal = peakCape.val ?? 0;
+      const wVal = peakUpdraft.val ?? 0;
+      const refRow = peakCape.row || peakUpdraft.row;
+      const lvl =
+        cVal >= 2000 || wVal >= 7
+          ? "high"
+          : cVal >= 1000 || wVal >= 3
+            ? "warn"
+            : "safe";
+      list.push({
+        key: "cape_w",
+        label: "Puncak MCAPE & Updraft",
+        value: `${Math.round(cVal)} J/kg`,
+        sub: `W maks ${wVal.toFixed(1)} m/s`,
+        row: refRow,
+        level: lvl,
+        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+      });
+    }
+
+    // 5. Convective Inhibition (MCIN) pada saat puncak CAPE / terkuat
+    {
+      const cVal = peakCape.val ?? 0;
+      const usePeakRow = cVal >= 500 && peakCape.row?.mcin_jkg != null;
+      const targetRow = usePeakRow ? peakCape.row : minCin.row;
+      const cinVal = usePeakRow ? Number(peakCape.row.mcin_jkg) : minCin.val;
+      const absCin = cinVal != null ? Math.abs(cinVal) : 0;
+      const lvl =
+        cinVal == null
+          ? "safe"
+          : cVal >= 1500 && absCin <= 25
+            ? "high"
+            : cVal >= 800 && absCin <= 50
+              ? "warn"
+              : "safe";
+      list.push({
+        key: "mcin",
+        label: "Inhibisi Konvektif (MCIN)",
+        value: cinVal != null ? `${cinVal.toFixed(0)} J/kg` : "—",
+        sub: absCin <= 25 && cVal >= 800 ? "Tudung lemah" : "Tudung penahan",
+        row: targetRow,
+        level: lvl,
+        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+      });
+    }
+
+    // 6. K-Index Maksimum
+    {
+      const v = peakKi.val;
+      const lvl =
+        v == null ? "safe" : v >= 35 ? "high" : v >= 28 ? "warn" : "safe";
+      list.push({
+        key: "ki",
+        label: "Puncak K-Index (Potensi TS)",
+        value: v != null ? v.toFixed(1) : "—",
+        sub: v != null && v >= 35 ? "Potensi CB merata" : "Indeks badai guntur",
+        row: peakKi.row,
+        level: lvl,
+        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+      });
+    }
+
+    // 7. Precipitable Water (PWAT) Maksimum
+    {
+      const v = peakPwat.val;
+      const lvl =
+        v == null ? "safe" : v >= 56 ? "high" : v >= 48 ? "warn" : "safe";
+      list.push({
+        key: "pwat",
+        label: "Uap Air Kolom (PWAT Maks)",
+        value: v != null ? `${v.toFixed(1)} mm` : "—",
+        sub: v != null && v >= 56 ? "Kolom sangat basah" : "Total uap air",
+        row: peakPwat.row,
+        level: lvl,
+        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+      });
+    }
+
+    return list;
+  }, [rows]);
 
   if (!rows.length) {
     return (
@@ -126,8 +334,8 @@ export function AllTrendsGrid({
   const focusRow = rows[focusIdx] || rows[0];
 
   const W = 540;
-  const H = 164;
-  const PAD = { l: 38, r: 16, t: 16, b: 26 };
+  const H = 176;
+  const PAD = { l: 38, r: 22, t: 16, b: 26 };
   const plotW = W - PAD.l - PAD.r;
   const plotH = H - PAD.t - PAD.b;
   const n = Math.max(rows.length - 1, 1);
@@ -138,6 +346,8 @@ export function AllTrendsGrid({
     padRatio = 0.12,
     fixedMin = null,
     fixedMax = null,
+    topPx = PAD.t,
+    heightPx = plotH,
   ) => {
     const clean = vals
       .filter((v) => v != null && Number.isFinite(Number(v)))
@@ -153,50 +363,64 @@ export function AllTrendsGrid({
       max += span * padRatio;
     }
     const yAt = (v) =>
-      PAD.t + (1 - (Number(v ?? min) - min) / (max - min)) * plotH;
+      topPx + (1 - (Number(v ?? min) - min) / (max - min)) * heightPx;
     return { min, max, yAt };
   };
 
-  const buildPath = (vals, yAt) => {
+  const buildPath = (vals, yAt, xFn = xAt) => {
     let d = "";
     vals.forEach((v, i) => {
       if (v == null || !Number.isFinite(Number(v))) return;
-      d += `${d ? " L" : "M"}${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`;
+      d += `${d ? " L" : "M"}${xFn(i).toFixed(1)},${yAt(v).toFixed(1)}`;
     });
     return d;
   };
 
-  const buildArea = (vals, yAt) => {
+  // Putus segmen garis secara rapi apabila ada jam bernilai null (misal LFC saat malam stabil)
+  const buildSegmentedPath = (vals, yAt, xFn = xAt) => {
+    let d = "";
+    let penDown = false;
+    vals.forEach((v, i) => {
+      if (v == null || !Number.isFinite(Number(v))) {
+        penDown = false;
+        return;
+      }
+      d += `${penDown ? " L" : " M"}${xFn(i).toFixed(1)},${yAt(v).toFixed(1)}`;
+      penDown = true;
+    });
+    return d.trim();
+  };
+
+  const buildArea = (vals, yAt, basePx = PAD.t + plotH, xFn = xAt) => {
     const pts = [];
     vals.forEach((v, i) => {
       if (v == null || !Number.isFinite(Number(v))) return;
-      pts.push({ x: xAt(i), y: yAt(v) });
+      pts.push({ x: xFn(i), y: yAt(v) });
     });
     if (!pts.length) return "";
-    const base = PAD.t + plotH;
     const line = pts
       .map(
         (p, idx) =>
           `${idx === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`,
       )
       .join(" ");
-    return `${line} L${pts[pts.length - 1].x.toFixed(1)},${base} L${pts[0].x.toFixed(1)},${base} Z`;
+    return `${line} L${pts[pts.length - 1].x.toFixed(1)},${basePx} L${pts[0].x.toFixed(1)},${basePx} Z`;
   };
 
-  const handlePointer = (e) => {
+  const handlePointer = (e, leftPad = PAD.l, widthPlot = plotW) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const relX = ((e.clientX - rect.left) / rect.width) * W;
-    const ratio = Math.max(0, Math.min(1, (relX - PAD.l) / plotW));
+    const ratio = Math.max(0, Math.min(1, (relX - leftPad) / widthPlot));
     setHoverIdx(Math.round(ratio * n));
   };
 
-  const renderTimeAxis = () =>
+  const renderTimeAxis = (xFn = xAt) =>
     rows.map((r, i) => {
       if (i % 4 !== 0 && i !== rows.length - 1) return null;
       return (
         <text
           key={i}
-          x={xAt(i)}
+          x={xFn(i)}
           y={H - 6}
           textAnchor="middle"
           className="svg-axis-txt mono"
@@ -207,9 +431,13 @@ export function AllTrendsGrid({
       );
     });
 
-  const renderCrosshair = () => {
-    const cx = xAt(focusIdx);
-    const activeX = xAt(
+  const renderCrosshair = (
+    topPx = PAD.t,
+    bottomPx = PAD.t + plotH,
+    xFn = xAt,
+  ) => {
+    const cx = xFn(focusIdx);
+    const activeX = xFn(
       Math.max(
         0,
         rows.findIndex((r) => r.forecast_hour === activeHour),
@@ -219,17 +447,17 @@ export function AllTrendsGrid({
       <>
         <line
           x1={activeX}
-          y1={PAD.t}
+          y1={topPx}
           x2={activeX}
-          y2={PAD.t + plotH}
+          y2={bottomPx}
           className="svg-active-line"
         />
         {hoverIdx != null && (
           <line
             x1={cx}
-            y1={PAD.t}
+            y1={topPx}
             x2={cx}
-            y2={PAD.t + plotH}
+            y2={bottomPx}
             className="svg-hover-line"
           />
         )}
@@ -242,7 +470,9 @@ export function AllTrendsGrid({
   const scTemp = makeScale([...temps, ...tds], 0.15);
 
   const rhs = rows.map((r) => r.rh_2m_pct);
+  const mdbzs = rows.map((r) => Math.max(0, r.mdbz ?? 0));
   const scRh = makeScale(rhs, 0, 40, 100);
+  const scMdbz = makeScale(mdbzs, 0, 0, 60);
 
   const rain1h = rows.map((r) => r.rain_1h_mm ?? 0);
   const rainAcc = rows.map((r) => r.rain_acc_mm ?? 0);
@@ -262,8 +492,58 @@ export function AllTrendsGrid({
   const mslps = rows.map((r) => r.mslp_hpa);
   const scMslp = makeScale(mslps, 0.2);
 
+  // Panel 6: Area khusus pita awan berlapis di atas + plot MCAPE (kiri), LI (kanan), & MCIN
+  const P6_PAD = { l: 38, r: 30, tCloud: 8, tPlot: 40, b: 26 };
+  const p6PlotW = W - P6_PAD.l - P6_PAD.r;
+  const p6PlotH = H - P6_PAD.tPlot - P6_PAD.b;
+  const xAt6 = (i) => P6_PAD.l + (i / n) * p6PlotW;
+
   const capes = rows.map((r) => r.mcape_jkg ?? 0);
-  const scCape = makeScale(capes, 0, 0, Math.max(1000, ...capes) * 1.12);
+  const lis = rows.map((r) => r.lifted_index);
+  const cins = rows.map((r) =>
+    r.mcin_jkg != null && Number.isFinite(Number(r.mcin_jkg))
+      ? -Math.abs(Number(r.mcin_jkg))
+      : null,
+  );
+  const cleanCins = cins.filter((v) => v != null);
+  const minCinPlot =
+    Math.min(-60, ...(cleanCins.length ? cleanCins : [-60])) * 1.12;
+
+  const scCape = makeScale(
+    capes,
+    0,
+    0,
+    Math.max(1000, ...capes) * 1.12,
+    P6_PAD.tPlot,
+    p6PlotH,
+  );
+  const scLi = makeScale(
+    [...lis, -6, 4],
+    0.1,
+    null,
+    null,
+    P6_PAD.tPlot,
+    p6PlotH,
+  );
+  const scCin = makeScale(cins, 0, minCinPlot, 0, P6_PAD.tPlot, p6PlotH);
+
+  // Panel 7: Skala ketinggian aviasi non-linear sqrt(ft) agar LCL rendah & FZLVL 16k ft sama-sama detail
+  const lcls = rows.map((r) => r.lcl_ft);
+  const lfcs = rows.map((r) => r.lfc_ft);
+  const fzlvls = rows.map((r) => r.freezing_level_ft);
+  const cleanAlts = [...lcls, ...lfcs, ...fzlvls]
+    .filter((v) => v != null && Number.isFinite(Number(v)))
+    .map(Number);
+  const maxAltFt =
+    Math.max(18000, ...(cleanAlts.length ? cleanAlts : [18000])) * 1.04;
+  const yAtAlt = (ft) => {
+    const clamped = Math.max(0, Math.min(maxAltFt, Number(ft ?? 0)));
+    return PAD.t + (1 - Math.sqrt(clamped / maxAltFt)) * plotH;
+  };
+  const altTicks = [1000, 3000, 6000, 10000, 16000];
+
+  const alertCount = extremesSummary.filter((it) => it.level !== "safe").length;
+  const hasHighAlert = extremesSummary.some((it) => it.level === "high");
 
   return (
     <div className="trends-grid">
@@ -276,9 +556,11 @@ export function AllTrendsGrid({
           </div>
           <div className="chart-readout mono">
             <span className="dot-pill c-red">
-              T {focusRow.temp_2m_c?.toFixed(1) ?? "—"}°C
+              <LineSwatch color="#dc2626" />T{" "}
+              {focusRow.temp_2m_c?.toFixed(1) ?? "—"}°C
             </span>
             <span className="dot-pill c-teal">
+              <LineSwatch color="#0d9488" dash="4,3" />
               Td {focusRow.td_2m_c?.toFixed(1) ?? "—"}°C
             </span>
           </div>
@@ -286,7 +568,7 @@ export function AllTrendsGrid({
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="trend-svg"
-          onMouseMove={handlePointer}
+          onMouseMove={(e) => handlePointer(e)}
           onMouseLeave={() => setHoverIdx(null)}
           onClick={() => onSelectHour(focusRow.forecast_hour)}
         >
@@ -342,17 +624,19 @@ export function AllTrendsGrid({
           </div>
           <div className="chart-readout mono">
             <span className="dot-pill c-blue">
+              <LineSwatch color="#0284c7" isBar />
               {focusRow.rain_1h_mm?.toFixed(1) ?? "0.0"} mm/j
             </span>
             <span className="dot-pill c-violet">
-              Σ {focusRow.rain_acc_mm?.toFixed(1) ?? "0.0"} mm
+              <LineSwatch color="#7c3aed" />Σ{" "}
+              {focusRow.rain_acc_mm?.toFixed(1) ?? "0.0"} mm
             </span>
           </div>
         </div>
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="trend-svg"
-          onMouseMove={handlePointer}
+          onMouseMove={(e) => handlePointer(e)}
           onMouseLeave={() => setHoverIdx(null)}
           onClick={() => onSelectHour(focusRow.forecast_hour)}
         >
@@ -400,7 +684,7 @@ export function AllTrendsGrid({
             d={buildPath(rainAcc, scRainAcc.yAt)}
             fill="none"
             stroke="#7c3aed"
-            strokeWidth="2"
+            strokeWidth="2.1"
           />
           {renderCrosshair()}
           {renderTimeAxis()}
@@ -412,17 +696,32 @@ export function AllTrendsGrid({
         <div className="chart-head">
           <div>
             <h4>Angin 10m, Hembusan Gust & Wind Shear (LLWS)</h4>
-            <span>Arah kompas & kecepatan knot ({stationCode})</span>
+            <span>
+              Panah atas: arah angin 10m ({stationCode}) · Pola garis sesuai
+              legenda kanan
+            </span>
           </div>
           <div className="chart-readout mono">
-            <span className="dot-pill c-blue">
-              {degToCompass(focusRow.wdir_10m_deg)}{" "}
+            <span
+              className="dot-pill c-blue"
+              title="Garis biru utuh: Angin permukaan 10 meter"
+            >
+              <LineSwatch color="#0284c7" />
+              10m {degToCompass(focusRow.wdir_10m_deg)}{" "}
               {focusRow.wspd_10m_kt?.toFixed(1) ?? "—"} kt
             </span>
-            <span className="dot-pill c-amber">
+            <span
+              className="dot-pill c-amber"
+              title="Garis putus-putus oranye: Hembusan maksimum (Gust)"
+            >
+              <LineSwatch color="#f59e0b" dash="5,2.5" />
               Gust {focusRow.wgust_10m_kt?.toFixed(1) ?? "—"} kt
             </span>
-            <span className="dot-pill c-red">
+            <span
+              className="dot-pill c-red"
+              title="Garis titik-titik merah: Low-Level Wind Shear (10m–925 hPa)"
+            >
+              <LineSwatch color="#e11d48" dash="1.8,2.4" />
               LLWS {focusRow.llws_kt?.toFixed(1) ?? "—"} kt
             </span>
           </div>
@@ -430,7 +729,7 @@ export function AllTrendsGrid({
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="trend-svg"
-          onMouseMove={handlePointer}
+          onMouseMove={(e) => handlePointer(e)}
           onMouseLeave={() => setHoverIdx(null)}
           onClick={() => onSelectHour(focusRow.forecast_hour)}
         >
@@ -460,27 +759,40 @@ export function AllTrendsGrid({
           <path
             d={buildArea(gusts, scWind.yAt)}
             fill="#f59e0b"
-            opacity="0.12"
+            opacity="0.11"
           />
           <path
             d={buildPath(gusts, scWind.yAt)}
             fill="none"
             stroke="#f59e0b"
-            strokeWidth="1.5"
-            strokeDasharray="3,3"
+            strokeWidth="1.8"
+            strokeDasharray="6,3"
           />
           <path
             d={buildPath(llws, scWind.yAt)}
             fill="none"
-            stroke="#ef4444"
-            strokeWidth="1.5"
+            stroke="#e11d48"
+            strokeWidth="2.0"
+            strokeDasharray="2,2.8"
+            strokeLinecap="round"
           />
           <path
             d={buildPath(wspds, scWind.yAt)}
             fill="none"
             stroke="#0284c7"
-            strokeWidth="2.2"
+            strokeWidth="2.4"
           />
+          {wspds.map((v, i) =>
+            i % 3 === 0 ? (
+              <circle
+                key={`wpt-${i}`}
+                cx={xAt(i)}
+                cy={scWind.yAt(v)}
+                r={2.3}
+                fill="#0284c7"
+              />
+            ) : null,
+          )}
           {rows.map((r, i) =>
             i % 2 === 0 ? (
               <g
@@ -505,13 +817,15 @@ export function AllTrendsGrid({
         <div className="chart-head">
           <div>
             <h4>Kelembapan Relatif 2m & Radar (dBZ)</h4>
-            <span>Garis batas 90% menandai ambang kondensasi permukaan</span>
+            <span>Garis batas 95% menandai ambang kondensasi permukaan</span>
           </div>
           <div className="chart-readout mono">
-            <span className="dot-pill c-teal">
+            <span className="dot-pill c-blue">
+              <LineSwatch color="#0284c7" />
               RH {focusRow.rh_2m_pct?.toFixed(0) ?? "—"}%
             </span>
             <span className="dot-pill c-amber">
+              <LineSwatch color="#f59e0b" isBar />
               Radar {focusRow.mdbz?.toFixed(1) ?? "—"} dBZ
             </span>
           </div>
@@ -519,12 +833,13 @@ export function AllTrendsGrid({
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="trend-svg"
-          onMouseMove={handlePointer}
+          onMouseMove={(e) => handlePointer(e)}
           onMouseLeave={() => setHoverIdx(null)}
           onClick={() => onSelectHour(focusRow.forecast_hour)}
         >
-          {[40, 70, 90, 100].map((val) => {
+          {[40, 70, 95, 100].map((val) => {
             const y = scRh.yAt(val);
+            const textY = val === 100 ? y + 1.5 : val === 95 ? y + 5 : y + 3.5;
             return (
               <g key={val}>
                 <line
@@ -532,11 +847,11 @@ export function AllTrendsGrid({
                   y1={y}
                   x2={W - PAD.r}
                   y2={y}
-                  className={val === 90 ? "svg-warn-line" : "svg-grid-line"}
+                  className={val === 95 ? "svg-warn-line" : "svg-grid-line"}
                 />
                 <text
                   x={PAD.l - 6}
-                  y={y + 3.5}
+                  y={textY}
                   textAnchor="end"
                   className="svg-axis-txt mono"
                 >
@@ -545,12 +860,30 @@ export function AllTrendsGrid({
               </g>
             );
           })}
+          {mdbzs.map((v, i) => {
+            if (v < 5) return null;
+            const bw = Math.max(5, (plotW / rows.length) * 0.56);
+            const yTop = scMdbz.yAt(v);
+            const barH = Math.max(0, PAD.t + plotH - yTop);
+            return (
+              <rect
+                key={`dbz-${i}`}
+                x={xAt(i) - bw / 2}
+                y={yTop}
+                width={bw}
+                height={barH}
+                rx={1}
+                fill="#f59e0b"
+                opacity="0.32"
+              />
+            );
+          })}
           <path d={buildArea(rhs, scRh.yAt)} fill="#0ea5e9" opacity="0.14" />
           <path
             d={buildPath(rhs, scRh.yAt)}
             fill="none"
             stroke="#0284c7"
-            strokeWidth="2.1"
+            strokeWidth="2.2"
           />
           {renderCrosshair()}
           {renderTimeAxis()}
@@ -565,7 +898,8 @@ export function AllTrendsGrid({
             <span>Osilasi barometrik diurnal</span>
           </div>
           <div className="chart-readout mono">
-            <span className="dot-pill c-slate">
+            <span className="dot-pill c-violet">
+              <LineSwatch color="#6366f1" />
               {focusRow.mslp_hpa?.toFixed(1) ?? "—"} hPa
             </span>
             <span className="dot-pill c-blue">
@@ -576,7 +910,7 @@ export function AllTrendsGrid({
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="trend-svg"
-          onMouseMove={handlePointer}
+          onMouseMove={(e) => handlePointer(e)}
           onMouseLeave={() => setHoverIdx(null)}
           onClick={() => onSelectHour(focusRow.forecast_hour)}
         >
@@ -614,42 +948,319 @@ export function AllTrendsGrid({
         </svg>
       </div>
 
-      {/* PANEL 6: LABILITAS KONVEKTIF (MCAPE) & TUTUPAN AWAN BERLAPIS */}
+      {/* PANEL 6: MCAPE, MCIN, INDEKS LI & PITA TUTUPAN AWAN */}
       <div className="chart-card">
         <div className="chart-head">
           <div>
-            <h4>Energi Konvektif MCAPE & Tutupan Awan</h4>
+            <h4>Energi Konvektif MCAPE, MCIN, Indeks LI & Tutupan Awan</h4>
             <span>
-              Kurva oranye: MCAPE · Pita atas: awan Tinggi/Menengah/Rendah
+              Kiri: MCAPE (J/kg) · Kanan: LI (°C) · Putus cyan: MCIN (J/kg)
             </span>
           </div>
           <div className="chart-readout mono">
-            <span className="dot-pill c-amber">
-              CAPE {focusRow.mcape_jkg?.toFixed(0) ?? "0"} J/kg
+            <span
+              className="dot-pill c-amber"
+              title="Most Unstable CAPE (J/kg)"
+            >
+              <LineSwatch color="#ea580c" />
+              CAPE {focusRow.mcape_jkg?.toFixed(0) ?? "0"}
             </span>
-            <span className="dot-pill c-slate">
-              KI {focusRow.k_index?.toFixed(1) ?? "—"}
+            <span
+              className="dot-pill c-teal"
+              title="Most Unstable CIN (J/kg; mendekati 0 = tudung inversi lemah / mudah tumbuh CB)"
+            >
+              <LineSwatch color="#06b6d4" dash="4,2.5" />
+              CIN{" "}
+              {focusRow.mcin_jkg != null ? focusRow.mcin_jkg.toFixed(0) : "0"}
+            </span>
+            <span
+              className="dot-pill c-violet"
+              title="Lifted Index (°C; negatif = atmosfer labil)"
+            >
+              <LineSwatch color="#8b5cf6" />
+              LI {focusRow.lifted_index?.toFixed(1) ?? "—"}°
+            </span>
+            <span className="dot-pill c-slate" title="K-Index">
+              KI {focusRow.k_index?.toFixed(0) ?? "—"}
             </span>
           </div>
         </div>
+
+        <div className="cloud-legend-bar mono">
+          <span className="cloud-leg-item">
+            <i style={{ background: "#818cf8" }} />
+            Hi (&lt;450 hPa):{" "}
+            <strong>{Math.round(focusRow.cloud_high_pct ?? 0)}%</strong>
+          </span>
+          <span className="cloud-leg-item">
+            <i style={{ background: "#0ea5e9" }} />
+            Mid (800–450):{" "}
+            <strong>{Math.round(focusRow.cloud_mid_pct ?? 0)}%</strong>
+          </span>
+          <span className="cloud-leg-item">
+            <i style={{ background: "#14b8a6" }} />
+            Low (&gt;800 hPa):{" "}
+            <strong>{Math.round(focusRow.cloud_low_pct ?? 0)}%</strong>
+          </span>
+          <span className="cloud-leg-note">Pudar 0% → Pekat 100%</span>
+        </div>
+
         <svg
           viewBox={`0 0 ${W} ${H}`}
           className="trend-svg"
-          onMouseMove={handlePointer}
+          onMouseMove={(e) => handlePointer(e, P6_PAD.l, p6PlotW)}
           onMouseLeave={() => setHoverIdx(null)}
           onClick={() => onSelectHour(focusRow.forecast_hour)}
         >
+          {[
+            { lbl: "Hi", y: P6_PAD.tCloud, col: "#818cf8" },
+            { lbl: "Mid", y: P6_PAD.tCloud + 9, col: "#0ea5e9" },
+            { lbl: "Low", y: P6_PAD.tCloud + 18, col: "#14b8a6" },
+          ].map((band) => (
+            <text
+              key={band.lbl}
+              x={P6_PAD.l - 5}
+              y={band.y + 5.5}
+              textAnchor="end"
+              fill={band.col}
+              style={{ fontSize: "9.2px", fontWeight: 700 }}
+              className="mono"
+            >
+              {band.lbl}
+            </text>
+          ))}
+
+          {rows.map((r, i) => {
+            const cw = p6PlotW / rows.length;
+            const x0 = xAt6(i) - cw / 2;
+            const wBox = Math.max(2, cw - 1.2);
+            const hiPct = Math.max(0, Math.min(100, r.cloud_high_pct ?? 0));
+            const midPct = Math.max(0, Math.min(100, r.cloud_mid_pct ?? 0));
+            const lowPct = Math.max(0, Math.min(100, r.cloud_low_pct ?? 0));
+            const opOf = (pct) => (pct < 3 ? 0 : 0.14 + 0.86 * (pct / 100));
+
+            return (
+              <g key={`cld-${i}`}>
+                <rect
+                  x={x0}
+                  y={P6_PAD.tCloud}
+                  width={wBox}
+                  height={6.5}
+                  rx={1}
+                  fill="currentColor"
+                  opacity="0.06"
+                />
+                <rect
+                  x={x0}
+                  y={P6_PAD.tCloud}
+                  width={wBox}
+                  height={6.5}
+                  rx={1}
+                  fill="#818cf8"
+                  opacity={opOf(hiPct)}
+                />
+
+                <rect
+                  x={x0}
+                  y={P6_PAD.tCloud + 9}
+                  width={wBox}
+                  height={6.5}
+                  rx={1}
+                  fill="currentColor"
+                  opacity="0.06"
+                />
+                <rect
+                  x={x0}
+                  y={P6_PAD.tCloud + 9}
+                  width={wBox}
+                  height={6.5}
+                  rx={1}
+                  fill="#0ea5e9"
+                  opacity={opOf(midPct)}
+                />
+
+                <rect
+                  x={x0}
+                  y={P6_PAD.tCloud + 18}
+                  width={wBox}
+                  height={6.5}
+                  rx={1}
+                  fill="currentColor"
+                  opacity="0.06"
+                />
+                <rect
+                  x={x0}
+                  y={P6_PAD.tCloud + 18}
+                  width={wBox}
+                  height={6.5}
+                  rx={1}
+                  fill="#14b8a6"
+                  opacity={opOf(lowPct)}
+                />
+              </g>
+            );
+          })}
+
           {[0, 0.5, 1].map((f, idx) => {
-            const val = scCape.max - f * scCape.max;
-            const y = PAD.t + f * plotH;
+            const valCape = scCape.max - f * scCape.max;
+            const valLi = scLi.max - f * (scLi.max - scLi.min);
+            const y = P6_PAD.tPlot + f * p6PlotH;
             return (
               <g key={idx}>
+                <line
+                  x1={P6_PAD.l}
+                  y1={y}
+                  x2={W - P6_PAD.r}
+                  y2={y}
+                  className="svg-grid-line"
+                />
+                <text
+                  x={P6_PAD.l - 5}
+                  y={y + 3.5}
+                  textAnchor="end"
+                  className="svg-axis-txt mono"
+                >
+                  {valCape.toFixed(0)}
+                </text>
+                <text
+                  x={W - P6_PAD.r + 5}
+                  y={y + 3.5}
+                  textAnchor="start"
+                  fill="#8b5cf6"
+                  style={{ fontSize: "10px", fontWeight: 600 }}
+                  className="mono"
+                >
+                  {valLi > 0 ? `+${valLi.toFixed(0)}°` : `${valLi.toFixed(0)}°`}
+                </text>
+              </g>
+            );
+          })}
+
+          {scLi.min < 0 && scLi.max > 0 && (
+            <line
+              x1={P6_PAD.l}
+              y1={scLi.yAt(0)}
+              x2={W - P6_PAD.r}
+              y2={scLi.yAt(0)}
+              stroke="#8b5cf6"
+              strokeOpacity="0.35"
+              strokeWidth="1"
+              strokeDasharray="3,3"
+            />
+          )}
+
+          {/* 1. Kurva MCAPE (oranye) */}
+          <path
+            d={buildArea(capes, scCape.yAt, P6_PAD.tPlot + p6PlotH, xAt6)}
+            fill="#ea580c"
+            opacity="0.14"
+          />
+          <path
+            d={buildPath(capes, scCape.yAt, xAt6)}
+            fill="none"
+            stroke="#ea580c"
+            strokeWidth="2.1"
+          />
+
+          {/* 2. Kurva MCIN (cyan putus-putus: 0 di atas = tanpa hambatan, makin negatif di bawah) */}
+          <path
+            d={buildSegmentedPath(cins, scCin.yAt, xAt6)}
+            fill="none"
+            stroke="#06b6d4"
+            strokeWidth="1.8"
+            strokeDasharray="4,2.5"
+          />
+
+          {/* 3. Kurva LI (ungu utuh) */}
+          <path
+            d={buildSegmentedPath(lis, scLi.yAt, xAt6)}
+            fill="none"
+            stroke="#8b5cf6"
+            strokeWidth="1.7"
+          />
+
+          {renderCrosshair(P6_PAD.tCloud, P6_PAD.tPlot + p6PlotH, xAt6)}
+          {renderTimeAxis(xAt6)}
+        </svg>
+      </div>
+
+      {/* PANEL 7 (KIRI BAWAH): PLAFON AWAN & LEVEL BEKU AVIASI */}
+      <div className="chart-card">
+        <div className="chart-head">
+          <div>
+            <h4>Plafon Awan & Level Beku Aviasi (LCL, LFC & 0°C)</h4>
+            <span>
+              Garis oranye 1k ft: ambang plafon rendah · CTT: suhu puncak awan
+            </span>
+          </div>
+          <div className="chart-readout mono">
+            <span
+              className="dot-pill c-teal"
+              title="Lifting Condensation Level (estimasi tinggi dasar awan AGL)"
+            >
+              <LineSwatch color="#0d9488" />
+              LCL{" "}
+              {focusRow.lcl_ft != null
+                ? `${Math.round(focusRow.lcl_ft)} ft`
+                : "—"}
+            </span>
+            <span
+              className="dot-pill c-blue"
+              title="Level of Free Convection (ketinggian konveksi bebas)"
+            >
+              <LineSwatch color="#0284c7" dash="5,2.5" />
+              LFC{" "}
+              {focusRow.lfc_ft != null
+                ? `${Math.round(focusRow.lfc_ft)} ft`
+                : "—"}
+            </span>
+            <span
+              className="dot-pill c-violet"
+              title="Freezing Level 0°C (batas potensi icing pesawat)"
+            >
+              <LineSwatch color="#6366f1" dash="2,2.4" />
+              0°C{" "}
+              {focusRow.freezing_level_ft != null
+                ? `${Math.round(focusRow.freezing_level_ft)} ft`
+                : "—"}
+            </span>
+            <span
+              className={`dot-pill ${
+                focusRow.ctt_c != null && focusRow.ctt_c <= -50
+                  ? "c-red"
+                  : focusRow.ctt_c != null && focusRow.ctt_c <= -20
+                    ? "c-amber"
+                    : "c-slate"
+              }`}
+              title="Cloud Top Temperature (suhu puncak awan; ≤ -50°C indikasi CB)"
+            >
+              CTT{" "}
+              {focusRow.ctt_c != null ? `${focusRow.ctt_c.toFixed(1)}°C` : "—"}
+            </span>
+          </div>
+        </div>
+
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="trend-svg"
+          onMouseMove={(e) => handlePointer(e)}
+          onMouseLeave={() => setHoverIdx(null)}
+          onClick={() => onSelectHour(focusRow.forecast_hour)}
+        >
+          {altTicks.map((ft) => {
+            const y = yAtAlt(ft);
+            const isWarn = ft === 1000;
+            return (
+              <g key={ft}>
                 <line
                   x1={PAD.l}
                   y1={y}
                   x2={W - PAD.r}
                   y2={y}
-                  className="svg-grid-line"
+                  stroke={isWarn ? "#f59e0b" : undefined}
+                  strokeDasharray={isWarn ? "4,3" : undefined}
+                  strokeWidth={isWarn ? "1.1" : undefined}
+                  className={isWarn ? undefined : "svg-grid-line"}
                 />
                 <text
                   x={PAD.l - 6}
@@ -657,57 +1268,158 @@ export function AllTrendsGrid({
                   textAnchor="end"
                   className="svg-axis-txt mono"
                 >
-                  {val.toFixed(0)}
+                  {ft / 1000}k
                 </text>
               </g>
             );
           })}
-          {rows.map((r, i) => {
-            const cw = plotW / rows.length;
-            const x0 = xAt(i) - cw / 2;
+
+          {/* 1. Kurva titik-titik ungu: Freezing Level 0°C */}
+          <path
+            d={buildSegmentedPath(fzlvls, yAtAlt)}
+            fill="none"
+            stroke="#6366f1"
+            strokeWidth="2.0"
+            strokeDasharray="2.2,2.6"
+            strokeLinecap="round"
+          />
+
+          {/* 2. Kurva putus-putus biru: LFC (terputus otomatis bila stabil/null) */}
+          <path
+            d={buildSegmentedPath(lfcs, yAtAlt)}
+            fill="none"
+            stroke="#0284c7"
+            strokeWidth="1.9"
+            strokeDasharray="6,3"
+          />
+          {lfcs.map((v, i) => {
+            if (v == null || !Number.isFinite(Number(v))) return null;
+            const prevValid =
+              i > 0 &&
+              lfcs[i - 1] != null &&
+              Number.isFinite(Number(lfcs[i - 1]));
+            const nextValid =
+              i < lfcs.length - 1 &&
+              lfcs[i + 1] != null &&
+              Number.isFinite(Number(lfcs[i + 1]));
+            if (prevValid || nextValid) return null;
             return (
-              <g key={i}>
-                <rect
-                  x={x0}
-                  y={PAD.t + 2}
-                  width={cw - 1}
-                  height={5}
-                  fill="#64748b"
-                  opacity={(r.cloud_high_pct ?? 0) / 130}
-                />
-                <rect
-                  x={x0}
-                  y={PAD.t + 8}
-                  width={cw - 1}
-                  height={5}
-                  fill="#0284c7"
-                  opacity={(r.cloud_mid_pct ?? 0) / 120}
-                />
-                <rect
-                  x={x0}
-                  y={PAD.t + 14}
-                  width={cw - 1}
-                  height={5}
-                  fill="#0f766e"
-                  opacity={(r.cloud_low_pct ?? 0) / 110}
-                />
-              </g>
+              <circle
+                key={`lfc-pt-${i}`}
+                cx={xAt(i)}
+                cy={yAtAlt(v)}
+                r={2.5}
+                fill="#0284c7"
+              />
             );
           })}
+
+          {/* 3. Area & kurva utuh toska: Dasar Awan LCL */}
+          <path d={buildArea(lcls, yAtAlt)} fill="#0d9488" opacity="0.12" />
           <path
-            d={buildArea(capes, scCape.yAt)}
-            fill="#ea580c"
-            opacity="0.14"
-          />
-          <path
-            d={buildPath(capes, scCape.yAt)}
+            d={buildSegmentedPath(lcls, yAtAlt)}
             fill="none"
-            stroke="#ea580c"
-            strokeWidth="2.1"
+            stroke="#0d9488"
+            strokeWidth="2.3"
           />
+
+          {/* Penanda visual di bagian atas bila CTT <= -50°C (puncak awan CB dingin) */}
+          {rows.map((r, i) =>
+            r.ctt_c != null && r.ctt_c <= -50 ? (
+              <circle
+                key={`cb-${i}`}
+                cx={xAt(i)}
+                cy={PAD.t + 4}
+                r={2.4}
+                fill="#e11d48"
+                opacity="0.85"
+              />
+            ) : null,
+          )}
+
           {renderCrosshair()}
           {renderTimeAxis()}
         </svg>
+      </div>
+
+      {/* PANEL 8 (KANAN BAWAH): TABEL REKAP EKSTREM & INDEKS ATMOSFER 24 JAM */}
+      <div className="chart-card extremes-card">
+        <div className="chart-head">
+          <div>
+            <h4>Rekap Ekstrem & Indeks Atmosfer 24 Jam</h4>
+            <span>Klik baris untuk melompat ke jam kritis ({stationCode})</span>
+          </div>
+          <div className="chart-readout mono">
+            <span
+              className={`status-pill ${
+                hasHighAlert
+                  ? "is-high"
+                  : alertCount > 0
+                    ? "is-warn"
+                    : "is-safe"
+              }`}
+            >
+              {alertCount === 0
+                ? "7 Parameter Aman"
+                : `${alertCount} Parameter Waspada`}
+            </span>
+          </div>
+        </div>
+
+        <div className="extremes-table-wrap">
+          <table className="extremes-table mono">
+            <thead>
+              <tr>
+                <th>Parameter / Indeks</th>
+                <th>Nilai Kritis</th>
+                <th>Jam Valid</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {extremesSummary.map((item) => {
+                const fh = item.row?.forecast_hour;
+                const isSelected = fh != null && fh === activeHour;
+                return (
+                  <tr
+                    key={item.key}
+                    className={isSelected ? "is-active-row" : ""}
+                    onClick={() => fh != null && onSelectHour(fh)}
+                    title={
+                      fh != null
+                        ? `Klik untuk melihat jam +${String(fh).padStart(2, "0")}j`
+                        : ""
+                    }
+                  >
+                    <td>
+                      <div className="ext-param-name">{item.label}</div>
+                      {item.sub && (
+                        <div className="ext-param-sub">{item.sub}</div>
+                      )}
+                    </td>
+                    <td className="ext-val">{item.value}</td>
+                    <td className="ext-time">
+                      {item.row ? (
+                        <>
+                          +{String(fh).padStart(2, "0")}j ·{" "}
+                          {formatShortHour(item.row.valid_time_utc, useWita)}
+                          {useWita ? "" : "Z"}
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </td>
+                    <td>
+                      <span className={`status-pill is-${item.level}`}>
+                        {item.status}
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   );
@@ -722,10 +1434,28 @@ export function SoundingDiagram({
   activeHour,
   onSelectHour,
 }) {
-  const snappedHour = Math.round(activeHour / 3) * 3;
+  // Langkah 3-jaman adaptif mengikuti jendela run (+00..+24 atau +06..+30)
+  const threeHourSteps = useMemo(() => {
+    const validTimes = new Set(soundingRows.map((s) => s.valid_time_utc));
+    const fromDb = pointRows
+      .filter((p) => validTimes.has(p.valid_time_utc))
+      .map((p) => p.forecast_hour);
+    if (fromDb.length) return Array.from(new Set(fromDb)).sort((a, b) => a - b);
+    const fallback = pointRows
+      .filter((p) => p.forecast_hour % 3 === 0)
+      .map((p) => p.forecast_hour);
+    return fallback.length ? fallback : [0, 3, 6, 9, 12, 15, 18, 21, 24];
+  }, [pointRows, soundingRows]);
+
+  const snappedHour = useMemo(() => {
+    if (!threeHourSteps.length) return 0;
+    return threeHourSteps.reduce((best, h) =>
+      Math.abs(h - activeHour) < Math.abs(best - activeHour) ? h : best,
+    );
+  }, [threeHourSteps, activeHour]);
+
   const targetPoint =
-    pointRows.find((r) => r.forecast_hour === snappedHour) ||
-    pointRows.find((r) => r.forecast_hour === 0);
+    pointRows.find((r) => r.forecast_hour === snappedHour) || pointRows[0];
 
   const upperLevels = soundingRows
     .filter(
@@ -760,7 +1490,6 @@ export function SoundingDiagram({
   const plotW = W - PAD.l - PAD.r;
   const plotH = H - PAD.t - PAD.b;
 
-  // Jarak khusus 30px di bawah 1000 hPa untuk baris SFC agar tidak pernah bertabrakan
   const sfcGap = 30;
   const upperPlotH = plotH - sfcGap;
   const logMax = Math.log(1000);
@@ -794,7 +1523,6 @@ export function SoundingDiagram({
     )
     .join(" ");
 
-  const threeHourSteps = [0, 3, 6, 9, 12, 15, 18, 21, 24];
   const refLevels = [200, 300, 400, 500, 700, 850, 925, 1000];
   const barbX = W - 26;
 
@@ -842,7 +1570,6 @@ export function SoundingDiagram({
               </clipPath>
             </defs>
 
-            {/* Garis Isoterma Vertikal */}
             {[-60, -40, -20, 0, 20, 35].map((tc) => {
               const x = xOfT(tc);
               return (
@@ -866,7 +1593,6 @@ export function SoundingDiagram({
               );
             })}
 
-            {/* Level Isobarik Horizontal (200 di atas -> 1000 di bawah) */}
             {refLevels.map((p) => {
               const y = yOfP(p);
               const match = upperLevels.find((r) => r.pressure_hpa === p);
@@ -900,7 +1626,6 @@ export function SoundingDiagram({
               );
             })}
 
-            {/* Baris Permukaan (SFC) Terpisah Rapi di Paling Bawah */}
             {sfcLevel && (
               <g>
                 <line
@@ -928,7 +1653,6 @@ export function SoundingDiagram({
               </g>
             )}
 
-            {/* Kurva & Area Lembap Terklip di Area Plot (aman saat Td < -62°C) */}
             <g clipPath="url(#sounding-plot-clip)">
               {prof.length > 1 && (
                 <polygon
@@ -983,7 +1707,6 @@ export function SoundingDiagram({
               })}
             </g>
 
-            {/* Tiang Wind Barbs Kanan */}
             <line
               x1={barbX}
               y1={PAD.t}
@@ -1020,7 +1743,13 @@ export function SoundingDiagram({
                 ? `${Math.round(targetPoint.freezing_level_ft)} ft`
                 : "—"}
             </span>
-            <span>LI: {targetPoint?.lifted_index?.toFixed(1) ?? "—"}</span>
+            <span>
+              MCIN:{" "}
+              {targetPoint?.mcin_jkg != null
+                ? `${targetPoint.mcin_jkg.toFixed(0)} J/kg`
+                : "—"}
+            </span>
+            <span>LI: {targetPoint?.lifted_index?.toFixed(1) ?? "—"}°C</span>
           </div>
         </>
       )}
@@ -1034,6 +1763,135 @@ export function SoundingDiagram({
 export function WindroseDiagram({ pointRows = [], station }) {
   const [hoverSector, setHoverSector] = useState(null);
   const wr = computeWindroseData(pointRows);
+
+  // Perhitungan Statistik Angin 24 Jam & Pergeseran per Blok 6 Jam
+  const windSummary = useMemo(() => {
+    if (!pointRows.length) return null;
+
+    const sorted = [...pointRows].sort(
+      (a, b) => (a.forecast_hour ?? 0) - (b.forecast_hour ?? 0),
+    );
+
+    let sumSpd = 0;
+    let cntSpd = 0;
+    let sumU = 0;
+    let sumV = 0;
+    let cntVec = 0;
+
+    sorted.forEach((r) => {
+      const spd = Number(r.wspd_10m_kt);
+      const dir = Number(r.wdir_10m_deg);
+      if (Number.isFinite(spd)) {
+        sumSpd += spd;
+        cntSpd += 1;
+        if (Number.isFinite(dir)) {
+          const rad = (dir * Math.PI) / 180;
+          sumU += -spd * Math.sin(rad);
+          sumV += -spd * Math.cos(rad);
+          cntVec += 1;
+        }
+      }
+    });
+
+    const meanSpd = cntSpd ? sumSpd / cntSpd : null;
+    const meanU = cntVec ? sumU / cntVec : 0;
+    const meanV = cntVec ? sumV / cntVec : 0;
+    const vecSpd = cntVec ? Math.hypot(meanU, meanV) : null;
+    const vecDir =
+      cntVec && vecSpd > 0.05
+        ? (((270 - (Math.atan2(meanV, meanU) * 180) / Math.PI) % 360) + 360) %
+          360
+        : null;
+    const persistence =
+      meanSpd && meanSpd > 0.2 && vecSpd != null
+        ? Math.min(100, (vecSpd / meanSpd) * 100)
+        : 0;
+
+    const maxWspd = findExtremeRow(sorted, (r) => r.wspd_10m_kt, "max");
+    const maxGust = findExtremeRow(sorted, (r) => r.wgust_10m_kt, "max");
+    const maxCw = findExtremeRow(sorted, (r) => r.rwy_crosswind_kt, "max");
+    const maxLlws = findExtremeRow(sorted, (r) => r.llws_kt, "max");
+
+    // Bagi jendela waktu menjadi 4 blok 6-jaman berurutan
+    const total = sorted.length;
+    const baseSize = Math.max(1, Math.floor(total / 4));
+    const blocks = [0, 1, 2, 3]
+      .map((bIdx) => {
+        const start = bIdx * baseSize;
+        const end = bIdx === 3 ? total : (bIdx + 1) * baseSize;
+        const slice = sorted.slice(start, end);
+        if (!slice.length) return null;
+
+        let bSpdSum = 0;
+        let bCnt = 0;
+        let bUSum = 0;
+        let bVSum = 0;
+        let bVCnt = 0;
+        let bMaxGust = null;
+
+        slice.forEach((r) => {
+          const s = Number(r.wspd_10m_kt);
+          const d = Number(r.wdir_10m_deg);
+          const g = Number(r.wgust_10m_kt);
+          if (Number.isFinite(s)) {
+            bSpdSum += s;
+            bCnt += 1;
+            if (Number.isFinite(d)) {
+              const rad = (d * Math.PI) / 180;
+              bUSum += -s * Math.sin(rad);
+              bVSum += -s * Math.cos(rad);
+              bVCnt += 1;
+            }
+          }
+          if (Number.isFinite(g) && (bMaxGust == null || g > bMaxGust)) {
+            bMaxGust = g;
+          }
+        });
+
+        const avgSpd = bCnt ? bSpdSum / bCnt : 0;
+        const uAvg = bVCnt ? bUSum / bVCnt : 0;
+        const vAvg = bVCnt ? bVSum / bVCnt : 0;
+        const vMag = Math.hypot(uAvg, vAvg);
+        const domDeg =
+          bVCnt && vMag > 0.1
+            ? (((270 - (Math.atan2(vAvg, uAvg) * 180) / Math.PI) % 360) + 360) %
+              360
+            : null;
+        const isCalm = avgSpd < 1.5 && vMag < 1.0;
+
+        const first = slice[0];
+        const last = slice[slice.length - 1];
+        const h0 = formatShortHour(first.valid_time_utc, false).slice(0, 2);
+        const h1 = formatShortHour(last.valid_time_utc, false).slice(0, 2);
+
+        return {
+          key: `blk-${bIdx}`,
+          timeRange: `${h0}–${h1}Z`,
+          leadRange: `+${String(first.forecast_hour).padStart(2, "0")}–${String(last.forecast_hour).padStart(2, "0")}j`,
+          domDir: isCalm
+            ? "CALM"
+            : domDeg != null
+              ? degToCompass(domDeg)
+              : "VRB",
+          domDeg: isCalm ? null : domDeg,
+          avgSpd,
+          maxGust: bMaxGust,
+        };
+      })
+      .filter(Boolean);
+
+    return {
+      meanSpd,
+      vecSpd,
+      vecDir,
+      persistence,
+      maxWspd,
+      maxGust,
+      maxCw,
+      maxLlws,
+      blocks,
+    };
+  }, [pointRows]);
 
   const SIZE = 360;
   const CX = SIZE / 2;
@@ -1200,6 +2058,139 @@ export function WindroseDiagram({ pointRows = [], station }) {
           </span>
         )}
       </div>
+
+      {/* STRIP 4 METRIK STATISTIK ANGIN 24 JAM & PERGESERAN PER BLOK 6 JAM */}
+      {windSummary && (
+        <div className="wr-extra-wrap">
+          <div className="wr-stats-strip mono">
+            <div className="wr-stat-box">
+              <div className="wr-stat-lbl">Rata-rata & Maks 10m</div>
+              <div className="wr-stat-val">
+                {windSummary.meanSpd != null
+                  ? `${windSummary.meanSpd.toFixed(1)} kt`
+                  : "—"}
+              </div>
+              <div className="wr-stat-sub">
+                Maks{" "}
+                {windSummary.maxWspd.val != null
+                  ? `${windSummary.maxWspd.val.toFixed(1)} kt`
+                  : "—"}{" "}
+                {windSummary.maxWspd.row
+                  ? `(${formatShortHour(windSummary.maxWspd.row.valid_time_utc, false)}Z)`
+                  : ""}
+              </div>
+            </div>
+
+            <div className="wr-stat-box">
+              <div className="wr-stat-lbl">Puncak Gust 24j</div>
+              <div className="wr-stat-val">
+                {windSummary.maxGust.val != null
+                  ? `${windSummary.maxGust.val.toFixed(1)} kt`
+                  : "—"}
+              </div>
+              <div className="wr-stat-sub">
+                {windSummary.maxGust.row
+                  ? `+${String(windSummary.maxGust.row.forecast_hour).padStart(2, "0")}j · ${formatShortHour(windSummary.maxGust.row.valid_time_utc, false)}Z`
+                  : "—"}
+              </div>
+            </div>
+
+            <div className="wr-stat-box">
+              <div className="wr-stat-lbl">Vektor Resultan</div>
+              <div className="wr-stat-val">
+                {windSummary.vecDir != null
+                  ? `${degToCompass(windSummary.vecDir)} ${windSummary.vecSpd.toFixed(1)} kt`
+                  : "CALM"}
+              </div>
+              <div className="wr-stat-sub">
+                {windSummary.vecDir != null
+                  ? `${Math.round(windSummary.vecDir)}° · Persist ${Math.round(windSummary.persistence)}%`
+                  : "Aliran variabel"}
+              </div>
+            </div>
+
+            {station.rwyHdg != null ? (
+              <div className="wr-stat-box">
+                <div className="wr-stat-lbl">Crosswind Maks</div>
+                <div className="wr-stat-val">
+                  {windSummary.maxCw.val != null
+                    ? `CW ${windSummary.maxCw.val.toFixed(1)} kt`
+                    : "—"}
+                </div>
+                <div className="wr-stat-sub">
+                  {windSummary.maxCw.row
+                    ? `+${String(windSummary.maxCw.row.forecast_hour).padStart(2, "0")}j · ${formatShortHour(windSummary.maxCw.row.valid_time_utc, false)}Z`
+                    : "RWY 04/22"}
+                </div>
+              </div>
+            ) : (
+              <div className="wr-stat-box">
+                <div className="wr-stat-lbl">Wind Shear Maks</div>
+                <div className="wr-stat-val">
+                  {windSummary.maxLlws.val != null
+                    ? `${windSummary.maxLlws.val.toFixed(1)} kt`
+                    : "—"}
+                </div>
+                <div className="wr-stat-sub">
+                  {windSummary.maxLlws.row
+                    ? `+${String(windSummary.maxLlws.row.forecast_hour).padStart(2, "0")}j · ${formatShortHour(windSummary.maxLlws.row.valid_time_utc, false)}Z`
+                    : "10m–925 hPa"}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="wr-shift-block">
+            <div className="wr-shift-head mono">
+              <span>Pergeseran Angin per Blok 6 Jam (UTC)</span>
+              <span>Arah · Rata-rata · Gust</span>
+            </div>
+
+            <div className="wr-shift-grid mono">
+              {windSummary.blocks.map((blk) => (
+                <div key={blk.key} className="wr-shift-card">
+                  <div className="wr-shift-top">
+                    <strong>{blk.timeRange}</strong>
+                    <span>{blk.leadRange}</span>
+                  </div>
+
+                  <div className="wr-shift-dir">
+                    {blk.domDeg != null && (
+                      <svg
+                        width="12"
+                        height="12"
+                        viewBox="-6 -6 12 12"
+                        className="wr-dir-arrow"
+                      >
+                        <g transform={`rotate(${(blk.domDeg + 180) % 360})`}>
+                          <path
+                            d="M0,-4.8 L3.2,3.6 L0,1.8 L-3.2,3.6 Z"
+                            fill="currentColor"
+                          />
+                        </g>
+                      </svg>
+                    )}
+                    <span>{blk.domDir}</span>
+                  </div>
+
+                  <div className="wr-shift-meta">
+                    <span>Avg {blk.avgSpd.toFixed(1)}</span>
+                    <span
+                      className={
+                        blk.maxGust != null && blk.maxGust >= 15
+                          ? "wr-gust-warn"
+                          : ""
+                      }
+                    >
+                      G {blk.maxGust != null ? blk.maxGust.toFixed(0) : "—"} kt
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

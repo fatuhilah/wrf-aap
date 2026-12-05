@@ -1425,3 +1425,308 @@ body {
     display: none;
   }
 }
+
+/* ================= SWATCH GARIS, LEGENDA AWAN & OPASITAS PICTURE ================= */
+.dot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.swatch-svg {
+  flex-shrink: 0;
+  display: inline-block;
+}
+
+.cloud-legend-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.65rem;
+  margin: -0.1rem 0 0.35rem;
+  padding: 0.26rem 0.45rem;
+  border-radius: 3px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-line);
+  font-size: 0.68rem;
+  color: var(--text-muted);
+}
+
+.cloud-leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cloud-leg-item i {
+  width: 9px;
+  height: 7px;
+  border-radius: 1.5px;
+  display: inline-block;
+}
+
+.cloud-leg-item strong {
+  color: var(--text-main);
+}
+
+.cloud-leg-note {
+  font-size: 0.65rem;
+  color: var(--text-soft);
+}
+
+.pic-overlay-img {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+.pic-overlay-img.is-loaded {
+  opacity: var(--pic-overlay-opacity, 0.84);
+}
+
+/* ================= PANEL 8: TABEL REKAP EKSTREM & INDEKS ATMOSFER ================= */
+.extremes-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.extremes-table-wrap {
+  flex: 1;
+  overflow-x: auto;
+  border: 1px solid var(--border-line);
+  border-radius: 3px;
+}
+
+.extremes-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.72rem;
+}
+
+.extremes-table thead th {
+  background: var(--bg-elevated);
+  color: var(--text-soft);
+  font-size: 0.67rem;
+  font-weight: 700;
+  text-align: left;
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--border-line);
+  white-space: nowrap;
+}
+
+.extremes-table thead th:last-child,
+.extremes-table tbody td:last-child {
+  text-align: right;
+}
+
+.extremes-table tbody tr {
+  border-bottom: 1px solid var(--border-line);
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.extremes-table tbody tr:last-child {
+  border-bottom: none;
+}
+
+.extremes-table tbody tr:hover {
+  background: var(--bg-elevated);
+}
+
+.extremes-table tbody tr.is-active-row {
+  background: var(--accent-soft);
+}
+
+.extremes-table tbody td {
+  padding: 0.26rem 0.5rem;
+  vertical-align: middle;
+}
+
+.ext-param-name {
+  font-weight: 600;
+  color: var(--text-main);
+  line-height: 1.2;
+}
+
+.ext-param-sub {
+  font-size: 0.64rem;
+  color: var(--text-soft);
+  line-height: 1.15;
+}
+
+.ext-val {
+  font-weight: 700;
+  color: var(--text-main);
+  white-space: nowrap;
+}
+
+.ext-time {
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-size: 0.69rem;
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.1rem 0.42rem;
+  border-radius: 2px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.status-pill.is-safe {
+  background: rgba(16, 185, 129, 0.15);
+  color: #059669;
+}
+
+.status-pill.is-warn {
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+}
+
+.status-pill.is-high {
+  background: rgba(239, 68, 68, 0.18);
+  color: #dc2626;
+}
+
+/* Di monitor lebar / TV (>= 1800px), susun 8 panel menjadi 4 kolom x 2 baris penuh tanpa celah */
+@media (min-width: 1800px) {
+  .trends-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* ================= STATISTIK ANGIN 24 JAM & BLOK 6 JAM (WINDROSE) ================= */
+.wr-extra-wrap {
+  margin-top: 0.6rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed var(--border-line);
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.wr-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.42rem;
+}
+
+.wr-stat-box {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-line);
+  border-radius: 3px;
+  padding: 0.36rem 0.45rem;
+}
+
+.wr-stat-lbl {
+  font-size: 0.62rem;
+  font-weight: 600;
+  color: var(--text-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wr-stat-val {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-main);
+  margin-top: 1px;
+  white-space: nowrap;
+}
+
+.wr-stat-sub {
+  font-size: 0.61rem;
+  color: var(--text-muted);
+  margin-top: 1px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wr-shift-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.wr-shift-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.63rem;
+  font-weight: 700;
+  color: var(--text-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.wr-shift-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.42rem;
+}
+
+.wr-shift-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-line);
+  border-radius: 3px;
+  padding: 0.36rem 0.45rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.wr-shift-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.64rem;
+  color: var(--text-muted);
+}
+
+.wr-shift-top strong {
+  color: var(--text-main);
+  font-size: 0.68rem;
+}
+
+.wr-shift-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text-main);
+  margin: 1px 0;
+}
+
+.wr-dir-arrow {
+  color: var(--accent);
+  flex-shrink: 0;
+}
+
+.wr-shift-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.62rem;
+  color: var(--text-muted);
+}
+
+.wr-gust-warn {
+  color: #d97706;
+  font-weight: 700;
+}
+
+@media (max-width: 640px) {
+  .wr-stats-strip,
+  .wr-shift-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
