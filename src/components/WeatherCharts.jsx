@@ -197,7 +197,7 @@ export function AllTrendsGrid({
             : "",
         row: peakGust.row,
         level: lvl,
-        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+        status: lvl === "high" ? "AWAS" : lvl === "warn" ? "WASPADA" : "AMAN",
       });
     }
 
@@ -213,7 +213,7 @@ export function AllTrendsGrid({
         sub: "10m–925 hPa",
         row: peakLlws.row,
         level: lvl,
-        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+        status: lvl === "high" ? "AWAS" : lvl === "warn" ? "WASPADA" : "AMAN",
       });
     }
 
@@ -229,7 +229,7 @@ export function AllTrendsGrid({
         sub: minLcl.row?.fog_risk ? `Kabut ${minLcl.row.fog_risk}` : "",
         row: minLcl.row,
         level: lvl,
-        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+        status: lvl === "high" ? "AWAS" : lvl === "warn" ? "WASPADA" : "AMAN",
       });
     }
 
@@ -251,7 +251,7 @@ export function AllTrendsGrid({
         sub: `W maks ${wVal.toFixed(1)} m/s`,
         row: refRow,
         level: lvl,
-        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+        status: lvl === "high" ? "AWAS" : lvl === "warn" ? "WASPADA" : "AMAN",
       });
     }
 
@@ -277,7 +277,7 @@ export function AllTrendsGrid({
         sub: absCin <= 25 && cVal >= 800 ? "Tudung lemah" : "Tudung penahan",
         row: targetRow,
         level: lvl,
-        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+        status: lvl === "high" ? "AWAS" : lvl === "warn" ? "WASPADA" : "AMAN",
       });
     }
 
@@ -293,7 +293,7 @@ export function AllTrendsGrid({
         sub: v != null && v >= 35 ? "Potensi CB merata" : "Indeks badai guntur",
         row: peakKi.row,
         level: lvl,
-        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+        status: lvl === "high" ? "AWAS" : lvl === "warn" ? "WASPADA" : "AMAN",
       });
     }
 
@@ -309,7 +309,7 @@ export function AllTrendsGrid({
         sub: v != null && v >= 56 ? "Kolom sangat basah" : "Total uap air",
         row: peakPwat.row,
         level: lvl,
-        status: lvl === "high" ? "TINGGI" : lvl === "warn" ? "WASPADA" : "AMAN",
+        status: lvl === "high" ? "AWAS" : lvl === "warn" ? "WASPADA" : "AMAN",
       });
     }
 
@@ -552,7 +552,6 @@ export function AllTrendsGrid({
         <div className="chart-head">
           <div>
             <h4>Suhu 2m & Titik Embun</h4>
-            <span>Selisih sempit menandakan udara jenuh / potensi kabut</span>
           </div>
           <div className="chart-readout mono">
             <span className="dot-pill c-red">
@@ -618,9 +617,6 @@ export function AllTrendsGrid({
         <div className="chart-head">
           <div>
             <h4>Curah Hujan 1 Jam & Akumulasi Total</h4>
-            <span>
-              Batang biru: intensitas per jam · Garis ungu: total kumulatif
-            </span>
           </div>
           <div className="chart-readout mono">
             <span className="dot-pill c-blue">
@@ -696,10 +692,6 @@ export function AllTrendsGrid({
         <div className="chart-head">
           <div>
             <h4>Angin 10m, Hembusan Gust & Wind Shear (LLWS)</h4>
-            <span>
-              Panah atas: arah angin 10m ({stationCode}) · Pola garis sesuai
-              legenda kanan
-            </span>
           </div>
           <div className="chart-readout mono">
             <span
