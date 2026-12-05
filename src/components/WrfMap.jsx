@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { STATIONS } from "../constants/wrfConfig";
+import { STATIONS, degToCompass } from "../constants/wrfConfig";
 
 const TILE_LAYERS = {
   light: {
@@ -43,10 +43,49 @@ function offsetLatLon(lat, lon, distM, bearingDeg) {
   return [lat + dLat, lon + dLon];
 }
 
+function mercatorY(latDeg) {
+  const clamped = Math.max(-85, Math.min(85, latDeg));
+  return Math.log(Math.tan(Math.PI * 0.25 + (clamped * Math.PI) / 360));
+}
+
+function sampleWindBilinear(gridMeta, levelData, lat, lon) {
+  if (!gridMeta || !levelData) return null;
+  const { nx, ny, bounds } = gridMeta;
+  if (nx < 2 || ny < 2 || !bounds) return null;
+
+  const [[latMin, lonMin], [latMax, lonMax]] = bounds;
+  if (lat < latMin || lat > latMax || lon < lonMin || lon > lonMax) return null;
+
+  const fx = ((lon - lonMin) / (lonMax - lonMin)) * (nx - 1);
+  const fy = ((lat - latMin) / (latMax - latMin)) * (ny - 1);
+
+  const i0 = Math.max(0, Math.min(nx - 2, Math.floor(fx)));
+  const j0 = Math.max(0, Math.min(ny - 2, Math.floor(fy)));
+  const tx = fx - i0;
+  const ty = fy - j0;
+
+  const idx00 = j0 * nx + i0;
+  const idx10 = idx00 + 1;
+  const idx01 = (j0 + 1) * nx + i0;
+  const idx11 = idx01 + 1;
+
+  const { u: uArr, v: vArr } = levelData;
+  const u =
+    (1 - ty) * ((1 - tx) * uArr[idx00] + tx * uArr[idx10]) +
+    ty * ((1 - tx) * uArr[idx01] + tx * uArr[idx11]);
+  const v =
+    (1 - ty) * ((1 - tx) * vArr[idx00] + tx * vArr[idx10]) +
+    ty * ((1 - tx) * vArr[idx01] + tx * vArr[idx11]);
+
+  if (!Number.isFinite(u) || !Number.isFinite(v)) return null;
+  return [u, v];
+}
+
 export default function WrfMap({
   theme,
   basemapMode,
   overlayUrl,
+  fallbackOverlayUrl = "",
   unavailableReason,
   activeBounds,
   allDomains,
@@ -56,22 +95,35 @@ export default function WrfMap({
   activeStation,
   onSelectStation,
   isFullscreen = false,
+  isParticleMode = false,
+  windLevel = "10m",
+  windUvUrl = "",
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const baseGroupRef = useRef(null);
   const overlayRef = useRef(null);
+  const particleCanvasRef = useRef(null);
   const domainBoxesRef = useRef(null);
   const markersRef = useRef({});
   const prevDomainRef = useRef(null);
   const opacityRef = useRef(opacity);
   const onSelectStationRef = useRef(onSelectStation);
+  const isZoomingRef = useRef(false);
+
+  // Cache data vektor JSON agar pergantian level tekanan / animasi Play instan (0ms)
+  const uvCacheRef = useRef(new Map());
+  const activeFieldRef = useRef(null);
+
   const [imgStatus, setImgStatus] = useState("idle"); // "idle" | "loading" | "ok" | "error"
+  const [uvStatus, setUvStatus] = useState("idle"); // "idle" | "loading" | "ok" | "missing"
+  const [uvTick, setUvTick] = useState(0);
+  const [spotWind, setSpotWind] = useState(null);
 
   opacityRef.current = opacity;
   onSelectStationRef.current = onSelectStation;
 
-  // 1. Inisialisasi Peta, Panes, Garis Runway 04/22 (44.4° True), & Marker WALS/SMD
+  // 1. Inisialisasi Peta, Panes, Canvas Partikel, Garis Runway 04/22 (44.4° True), & Marker WALS/SMD
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
@@ -86,6 +138,22 @@ export default function WrfMap({
     const wrfPane = map.createPane("wrfOverlayPane");
     wrfPane.style.zIndex = "350";
     wrfPane.style.pointerEvents = "none";
+
+    // Pane khusus animasi partikel: di atas raster warna (350), di bawah garis RWY (400), label kota (430), & pin stasiun (600)
+    const particlePane = map.createPane("wrfParticlePane");
+    particlePane.style.zIndex = "390";
+    particlePane.style.pointerEvents = "none";
+
+    const pCanvas = L.DomUtil.create(
+      "canvas",
+      "wrf-particle-canvas",
+      particlePane,
+    );
+    pCanvas.style.position = "absolute";
+    pCanvas.style.top = "0";
+    pCanvas.style.left = "0";
+    pCanvas.style.pointerEvents = "none";
+    particleCanvasRef.current = pCanvas;
 
     const labelsPane = map.createPane("labelsPane");
     labelsPane.style.zIndex = "430";
@@ -151,6 +219,53 @@ export default function WrfMap({
       markersRef.current[st.code] = marker;
     });
 
+    const onZoomStart = () => {
+      isZoomingRef.current = true;
+      const ctx = pCanvas.getContext("2d");
+      if (ctx) ctx.clearRect(0, 0, pCanvas.width, pCanvas.height);
+    };
+    const onZoomEnd = () => {
+      isZoomingRef.current = false;
+    };
+
+    const onMouseMove = (e) => {
+      const active = activeFieldRef.current;
+      if (!active?.grid || !active?.level) {
+        setSpotWind((prev) => (prev ? null : prev));
+        return;
+      }
+      const uv = sampleWindBilinear(
+        active.grid,
+        active.level,
+        e.latlng.lat,
+        e.latlng.lng,
+      );
+      if (!uv) {
+        setSpotWind((prev) => (prev ? null : prev));
+        return;
+      }
+      const [u, v] = uv;
+      const spd = Math.hypot(u, v);
+      const deg =
+        (((270 - (Math.atan2(v, u) * 180) / Math.PI) % 360) + 360) % 360;
+      setSpotWind({
+        spd,
+        deg,
+        compass: spd < 1.0 ? "CALM" : degToCompass(deg),
+        lat: e.latlng.lat,
+        lon: e.latlng.lng,
+      });
+    };
+
+    const onMouseOut = () => {
+      setSpotWind(null);
+    };
+
+    map.on("zoomstart", onZoomStart);
+    map.on("zoomend", onZoomEnd);
+    map.on("mousemove", onMouseMove);
+    map.on("mouseout", onMouseOut);
+
     mapRef.current = map;
 
     const ro = new ResizeObserver(() => {
@@ -160,10 +275,15 @@ export default function WrfMap({
 
     return () => {
       ro.disconnect();
+      map.off("zoomstart", onZoomStart);
+      map.off("zoomend", onZoomEnd);
+      map.off("mousemove", onMouseMove);
+      map.off("mouseout", onMouseOut);
       map.remove();
       mapRef.current = null;
       baseGroupRef.current = null;
       overlayRef.current = null;
+      particleCanvasRef.current = null;
       domainBoxesRef.current = null;
       markersRef.current = {};
       prevDomainRef.current = null;
@@ -206,7 +326,7 @@ export default function WrfMap({
     }
   }, [theme, basemapMode]);
 
-  // 4. Preload & Render Overlay WRF Tanpa Ikon Gambar Pecah
+  // 4. Preload & Render Overlay WRF (Dengan Fallback Halus ke Streamline bila clean belum ada)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -228,13 +348,12 @@ export default function WrfMap({
     let cancelled = false;
     setImgStatus("loading");
 
-    const loader = new Image();
-    loader.onload = () => {
+    const mountOverlay = (validUrl) => {
       if (cancelled || !mapRef.current) return;
       if (overlayRef.current) {
         mapRef.current.removeLayer(overlayRef.current);
       }
-      overlayRef.current = L.imageOverlay(overlayUrl, activeBounds, {
+      overlayRef.current = L.imageOverlay(validUrl, activeBounds, {
         opacity: opacityRef.current,
         interactive: false,
         pane: "wrfOverlayPane",
@@ -242,8 +361,25 @@ export default function WrfMap({
       setImgStatus("ok");
     };
 
+    const loader = new Image();
+    loader.onload = () => mountOverlay(overlayUrl);
+
     loader.onerror = () => {
       if (cancelled || !mapRef.current) return;
+      if (fallbackOverlayUrl && fallbackOverlayUrl !== overlayUrl) {
+        const fbLoader = new Image();
+        fbLoader.onload = () => mountOverlay(fallbackOverlayUrl);
+        fbLoader.onerror = () => {
+          if (cancelled || !mapRef.current) return;
+          if (overlayRef.current) {
+            mapRef.current.removeLayer(overlayRef.current);
+            overlayRef.current = null;
+          }
+          setImgStatus("error");
+        };
+        fbLoader.src = fallbackOverlayUrl;
+        return;
+      }
       if (overlayRef.current) {
         mapRef.current.removeLayer(overlayRef.current);
         overlayRef.current = null;
@@ -256,7 +392,7 @@ export default function WrfMap({
     return () => {
       cancelled = true;
     };
-  }, [overlayUrl, activeBounds, activeDomain]);
+  }, [overlayUrl, fallbackOverlayUrl, activeBounds, activeDomain]);
 
   // 5. Update Opasitas Live
   useEffect(() => {
@@ -305,15 +441,288 @@ export default function WrfMap({
     });
   }, [allDomains, activeDomain, showDomainBoxes]);
 
+  // 7. Fetch & Cache Matriks Vektor Angin (wind_uv_f*.json) untuk Mode Partikel
+  useEffect(() => {
+    if (!isParticleMode || !windUvUrl) {
+      activeFieldRef.current = null;
+      setUvStatus("idle");
+      setSpotWind(null);
+      return;
+    }
+
+    const lvlKey =
+      !windLevel || windLevel === "10m" ? "10m" : String(windLevel);
+
+    if (uvCacheRef.current.has(windUvUrl)) {
+      const cached = uvCacheRef.current.get(windUvUrl);
+      activeFieldRef.current = {
+        grid: cached,
+        level: cached.levels?.[lvlKey] || cached.levels?.["10m"] || null,
+      };
+      setUvStatus("ok");
+      setUvTick((t) => t + 1);
+      return;
+    }
+
+    let cancelled = false;
+    setUvStatus("loading");
+
+    fetch(windUvUrl)
+      .then((res) => {
+        if (!res.ok) throw new Error("not_found");
+        return res.json();
+      })
+      .then((json) => {
+        if (cancelled) return;
+        if (uvCacheRef.current.size > 60) {
+          const oldest = uvCacheRef.current.keys().next().value;
+          uvCacheRef.current.delete(oldest);
+        }
+        uvCacheRef.current.set(windUvUrl, json);
+        activeFieldRef.current = {
+          grid: json,
+          level: json.levels?.[lvlKey] || json.levels?.["10m"] || null,
+        };
+        setUvStatus("ok");
+        setUvTick((t) => t + 1);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        activeFieldRef.current = null;
+        setUvStatus("missing");
+        setSpotWind(null);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isParticleMode, windUvUrl, windLevel]);
+
+  // 8. Engine Animasi Partikel Angin 60 FPS ala Windy (Jejak Putih Halus Bergradasi)
+  useEffect(() => {
+    const map = mapRef.current;
+    const canvas = particleCanvasRef.current;
+    if (!map || !canvas) return;
+
+    const ctx = canvas.getContext("2d");
+    if (
+      !isParticleMode ||
+      uvStatus !== "ok" ||
+      !activeFieldRef.current?.level
+    ) {
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+      return;
+    }
+
+    let animId = null;
+    let lastTs = performance.now();
+    const particles = [];
+
+    const getSpawnBox = (gridBounds) => {
+      const [[latMin, lonMin], [latMax, lonMax]] = gridBounds;
+      const vb = map.getBounds();
+      const sLat = Math.max(latMin, vb.getSouth());
+      const nLat = Math.min(latMax, vb.getNorth());
+      const wLon = Math.max(lonMin, vb.getWest());
+      const eLon = Math.min(lonMax, vb.getEast());
+      if (nLat <= sLat || eLon <= wLon) {
+        return [latMin, lonMin, latMax, lonMax];
+      }
+      return [sLat, wLon, nLat, eLon];
+    };
+
+    const resetParticle = (p, box, randomAge = false) => {
+      const [sLat, wLon, nLat, eLon] = box;
+      p.lat = sLat + Math.random() * (nLat - sLat);
+      p.lon = wLon + Math.random() * (eLon - wLon);
+      p.maxAge = 55 + Math.floor(Math.random() * 55);
+      p.age = randomAge ? Math.floor(Math.random() * p.maxAge) : 0;
+      p.frameAcc = 0;
+      p.trail = [{ lat: p.lat, lon: p.lon }];
+      return p;
+    };
+
+    const stepFrame = (now) => {
+      animId = window.requestAnimationFrame(stepFrame);
+      const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
+      lastTs = now;
+
+      const active = activeFieldRef.current;
+      if (!active?.grid || !active?.level || isZoomingRef.current) return;
+
+      const size = map.getSize();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetW = Math.round(size.x * dpr);
+      const targetH = Math.round(size.y * dpr);
+
+      if (canvas.width !== targetW || canvas.height !== targetH) {
+        canvas.width = targetW;
+        canvas.height = targetH;
+        canvas.style.width = `${size.x}px`;
+        canvas.style.height = `${size.y}px`;
+      }
+
+      const topLeft = map.containerPointToLayerPoint([0, 0]);
+      L.DomUtil.setPosition(canvas, topLeft);
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, size.x, size.y);
+
+      const { bounds } = active.grid;
+      const [[latMin, lonMin], [latMax, lonMax]] = bounds;
+      const swPt = map.latLngToContainerPoint([latMin, lonMin]);
+      const nePt = map.latLngToContainerPoint([latMax, lonMax]);
+
+      const domPxW = nePt.x - swPt.x;
+      const domPxH = swPt.y - nePt.y;
+      if (domPxW < 12 || domPxH < 12) return;
+
+      // Hitung jumlah partikel adaptif sesuai luas area domain yang terlihat di layar
+      const visW = Math.max(0, Math.min(size.x, nePt.x) - Math.max(0, swPt.x));
+      const visH = Math.max(0, Math.min(size.y, swPt.y) - Math.max(0, nePt.y));
+      const targetCount = Math.max(
+        220,
+        Math.min(620, Math.round((visW * visH) / 1550)),
+      );
+
+      const spawnBox = getSpawnBox(bounds);
+      while (particles.length < targetCount) {
+        particles.push(resetParticle({}, spawnBox, true));
+      }
+      if (particles.length > targetCount) {
+        particles.length = targetCount;
+      }
+
+      const mercYMin = mercatorY(latMin);
+      const mercYSpan = mercatorY(latMax) - mercYMin || 1e-6;
+      const lonSpan = lonMax - lonMin || 1e-6;
+      const degLonPerPx = lonSpan / domPxW;
+
+      const projectPt = (lat, lon) => [
+        swPt.x + ((lon - lonMin) / lonSpan) * domPxW,
+        swPt.y - ((mercatorY(lat) - mercYMin) / mercYSpan) * domPxH,
+      ];
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(swPt.x, nePt.y, domPxW, domPxH);
+      ctx.clip();
+
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      ctx.shadowColor = "rgba(15, 23, 42, 0.34)";
+      ctx.shadowBlur = 2;
+
+      const fadeMul = Math.min(1, Math.max(0.45, opacityRef.current));
+
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        p.age += 1;
+
+        if (
+          p.age >= p.maxAge ||
+          p.lat < spawnBox[0] - 0.02 ||
+          p.lat > spawnBox[2] + 0.02 ||
+          p.lon < spawnBox[1] - 0.02 ||
+          p.lon > spawnBox[3] + 0.02
+        ) {
+          resetParticle(p, spawnBox, false);
+          continue;
+        }
+
+        const uv = sampleWindBilinear(active.grid, active.level, p.lat, p.lon);
+        if (!uv) {
+          resetParticle(p, spawnBox, false);
+          continue;
+        }
+
+        const [u, v] = uv;
+        const spd = Math.hypot(u, v);
+
+        if (spd > 0.15) {
+          const pxPerSec = Math.min(105, 8 + spd * 3.1);
+          const stepPx = pxPerSec * dt;
+          const cosLat = Math.cos((p.lat * Math.PI) / 180);
+
+          p.lon += (u / spd) * stepPx * degLonPerPx;
+          p.lat += (v / spd) * stepPx * degLonPerPx * cosLat;
+        }
+
+        p.frameAcc += 1;
+        if (p.frameAcc % 3 === 0) {
+          p.trail.push({ lat: p.lat, lon: p.lon });
+          if (p.trail.length > 8) p.trail.shift();
+        }
+
+        if (p.trail.length < 2 || spd < 0.35) continue;
+
+        const tail = p.trail[0];
+        const [x0, y0] = projectPt(tail.lat, tail.lon);
+        const [xHead, yHead] = projectPt(p.lat, p.lon);
+
+        if (Math.hypot(xHead - x0, yHead - y0) < 1.5) continue;
+
+        const lifeEnv = Math.sin((Math.PI * p.age) / p.maxAge);
+        const headAlpha = (0.55 + Math.min(0.4, spd / 35)) * lifeEnv * fadeMul;
+        if (headAlpha < 0.06) continue;
+
+        const grad = ctx.createLinearGradient(x0, y0, xHead, yHead);
+        grad.addColorStop(0, "rgba(255, 255, 255, 0)");
+        grad.addColorStop(
+          0.55,
+          `rgba(255, 255, 255, ${(headAlpha * 0.45).toFixed(3)})`,
+        );
+        grad.addColorStop(1, `rgba(255, 255, 255, ${headAlpha.toFixed(3)})`);
+
+        ctx.strokeStyle = grad;
+        ctx.lineWidth = spd >= 15 ? 2.6 : 2.2;
+
+        ctx.beginPath();
+        ctx.moveTo(x0, y0);
+        for (let k = 1; k < p.trail.length; k++) {
+          const [xk, yk] = projectPt(p.trail[k].lat, p.trail[k].lon);
+          ctx.lineTo(xk, yk);
+        }
+        ctx.lineTo(xHead, yHead);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    };
+
+    animId = window.requestAnimationFrame(stepFrame);
+
+    return () => {
+      if (animId) window.cancelAnimationFrame(animId);
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+    };
+  }, [isParticleMode, uvStatus, uvTick, activeDomain]);
+
   const statusText = unavailableReason
     ? unavailableReason
     : imgStatus === "error"
       ? "Layer gambar belum tersedia di storage untuk domain/jam ini"
-      : null;
+      : isParticleMode && uvStatus === "missing"
+        ? "Animasi partikel aktif otomatis mulai run WRF berikutnya (menampilkan Streamline sementara)"
+        : null;
+
+  const levelBadgeLabel =
+    !windLevel || windLevel === "10m" ? "10m" : `${windLevel} hPa`;
 
   return (
     <div className="wrf-map-host">
       <div ref={containerRef} className="wrf-leaflet-canvas" />
+
+      {isParticleMode && spotWind && (
+        <div className="wrf-spot-wind mono">
+          <span className="wrf-spot-lvl">{levelBadgeLabel}</span>
+          <strong>
+            {spotWind.compass} {spotWind.spd.toFixed(1)} kt
+          </strong>
+          <span className="wrf-spot-deg">({Math.round(spotWind.deg)}°)</span>
+        </div>
+      )}
+
       {statusText && <div className="map-status-toast mono">{statusText}</div>}
     </div>
   );

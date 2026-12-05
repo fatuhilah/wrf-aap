@@ -22,21 +22,21 @@ export const STATIONS = {
 export const DOMAIN_META = {
   d01: {
     id: "d01",
-    label: "D01 · Regional",
+    label: "D01 · Domain 1",
     res: "9 km",
     desc: "Kalimantan & Selat Makassar",
   },
   d02: {
     id: "d02",
-    label: "D02 · Kaltim",
+    label: "D02 · Domain 2",
     res: "3 km",
-    desc: "Balikpapan – Samarinda – Bontang",
+    desc: "Beberapa Kabupaten di Kalimantan Timur",
   },
   d03: {
     id: "d03",
-    label: "D03 · Samarinda",
+    label: "D03 · Domain 3",
     res: "1 km",
-    desc: "Kota Samarinda & APT Pranoto",
+    desc: "Kota Samarinda dan Sekitarnya",
   },
 };
 
@@ -327,7 +327,12 @@ export function resolveLayerFileId(paramId, rhLevel, windLevel, vectorMode) {
   if (paramId === "rh") return `rh_${rhLevel || 850}`;
   if (paramId === "wind") {
     const lvl = !windLevel || windLevel === "10m" ? "10m" : String(windLevel);
-    const vec = vectorMode === "barbs" ? "barbs" : "stream";
+    const vec =
+      vectorMode === "barbs"
+        ? "barbs"
+        : vectorMode === "particles"
+          ? "clean"
+          : "stream";
     return `wind_${lvl}_${vec}`;
   }
   return paramId;
@@ -353,6 +358,22 @@ export function buildOverlayUrl({
   }
   const fallback = legacyKey || "rain_1h";
   return `${base}/${fallback}_f${fh}.png${qs}`;
+}
+
+export function buildWindUvUrl({
+  supabaseUrl,
+  storagePrefix = "latest",
+  isMultiDomain,
+  domain = "d03",
+  fhour = 0,
+  cacheTag = "",
+}) {
+  if (!supabaseUrl || !isMultiDomain) return "";
+  const clampedHour = Math.max(0, Math.min(72, Number(fhour) || 0));
+  const fh = String(clampedHour).padStart(2, "0");
+  const base = `${supabaseUrl}/storage/v1/object/public/wrf-overlays/${storagePrefix}`;
+  const qs = cacheTag ? `?v=${encodeURIComponent(cacheTag)}` : "";
+  return `${base}/${domain}/wind_uv_f${fh}.json${qs}`;
 }
 
 export function formatValidTime(isoStr, useWita = false) {

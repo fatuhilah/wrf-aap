@@ -1730,3 +1730,42 @@ body {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ================= PARTIKEL ANGIN WINDY & SPOT READOUT ================= */
+.wrf-particle-canvas {
+  pointer-events: none;
+  will-change: transform;
+}
+
+.wrf-spot-wind {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-line);
+  font-size: 0.72rem;
+  color: var(--text-main);
+  pointer-events: none;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.wrf-spot-lvl {
+  padding: 1px 5px;
+  border-radius: 3px;
+  background: var(--accent);
+  color: #ffffff;
+  font-size: 0.64rem;
+  font-weight: 700;
+}
+
+.wrf-spot-deg {
+  color: var(--text-muted);
+  font-size: 0.68rem;
+}

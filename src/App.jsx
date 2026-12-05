@@ -29,6 +29,7 @@ import {
   PARAM_GROUPS,
   STATIONS,
   buildOverlayUrl,
+  buildWindUvUrl,
   degToCompass,
   formatValidTime,
   resolveLayerFileId,
@@ -292,7 +293,7 @@ export default function App() {
     [allSoundings, activeStation],
   );
 
-  // Rentang jam dinamis (+00..+24 pada run 24j atau +06..+30 pada run 30j)
+  // Rentang jam dinamis (+00..+24, +06..+30, atau +12..+36)
   const minHour = useMemo(() => {
     if (manifest?.start_fhour != null) return Number(manifest.start_fhour);
     if (stationPoints.length) return stationPoints[0].forecast_hour;
@@ -337,6 +338,8 @@ export default function App() {
       ? activeParam.ticks200
       : activeParam.ticks;
 
+  const isParticleWind = paramId === "wind" && vectorMode === "particles";
+
   const layerFileId = resolveLayerFileId(
     paramId,
     rhLevel,
@@ -374,6 +377,59 @@ export default function App() {
     activeParam,
     activeHour,
   ]);
+
+  // Fallback halus ke layer Streamline apabila run aktif di Storage belum memiliki wind_*_clean.webp
+  const fallbackOverlayUrl = useMemo(() => {
+    if (
+      !isParticleWind ||
+      !SUPABASE_URL ||
+      !dataReady ||
+      !runInfo ||
+      !isLayerSupported
+    )
+      return "";
+    const streamId = resolveLayerFileId("wind", rhLevel, windLevel, "stream");
+    return buildOverlayUrl({
+      supabaseUrl: SUPABASE_URL,
+      storagePrefix: runInfo.storage_prefix || "latest",
+      isMultiDomain,
+      domain,
+      layerId: streamId,
+      legacyKey: activeParam.legacyKey,
+      fhour: activeHour,
+      cacheTag: runInfo.init_time_utc || "",
+    });
+  }, [
+    isParticleWind,
+    dataReady,
+    runInfo,
+    isLayerSupported,
+    isMultiDomain,
+    domain,
+    rhLevel,
+    windLevel,
+    activeParam,
+    activeHour,
+  ]);
+
+  const windUvUrl = useMemo(() => {
+    if (
+      !isParticleWind ||
+      !SUPABASE_URL ||
+      !dataReady ||
+      !runInfo ||
+      !isMultiDomain
+    )
+      return "";
+    return buildWindUvUrl({
+      supabaseUrl: SUPABASE_URL,
+      storagePrefix: runInfo.storage_prefix || "latest",
+      isMultiDomain,
+      domain,
+      fhour: activeHour,
+      cacheTag: runInfo.init_time_utc || "",
+    });
+  }, [isParticleWind, dataReady, runInfo, isMultiDomain, domain, activeHour]);
 
   const stationMeta = STATIONS[activeStation];
   const clampedHeroScroll = Math.min(scrollY, 360);
@@ -765,6 +821,18 @@ export default function App() {
                         >
                           Wind Barbs
                         </button>
+                        <button
+                          type="button"
+                          className={
+                            vectorMode === "particles"
+                              ? "seg-btn active"
+                              : "seg-btn"
+                          }
+                          onClick={() => setVectorMode("particles")}
+                          title="Animasi aliran partikel angin interaktif ala Windy"
+                        >
+                          Partikel
+                        </button>
                       </div>
                     </div>
                   )}
@@ -775,6 +843,7 @@ export default function App() {
                     theme={theme}
                     basemapMode={basemapMode}
                     overlayUrl={overlayUrl}
+                    fallbackOverlayUrl={fallbackOverlayUrl}
                     unavailableReason={unavailableReason}
                     activeBounds={activeBounds}
                     allDomains={domainsMap}
@@ -784,6 +853,9 @@ export default function App() {
                     activeStation={activeStation}
                     onSelectStation={setActiveStation}
                     isFullscreen={isMapFullscreen}
+                    isParticleMode={isParticleWind}
+                    windLevel={windLevel}
+                    windUvUrl={windUvUrl}
                   />
 
                   {/* Colorbar Kontinu */}
@@ -812,7 +884,7 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Scrubber Jam Dinamis (+00..+24 atau +06..+30) */}
+                {/* Scrubber Jam Dinamis (+00..+24, +06..+30, atau +12..+36) */}
                 <div className="timeline-bar">
                   <button
                     type="button"
