@@ -16,6 +16,8 @@ import {
   Sun,
   Maximize2,
   Minimize2,
+  SlidersHorizontal,
+  RotateCcw,
 } from "lucide-react";
 import WrfMap from "./components/WrfMap";
 import {
@@ -67,6 +69,26 @@ const FALLBACK_DOMAINS = {
   },
 };
 
+const DEFAULT_PARTICLE_SETTINGS = {
+  speed: 1.0,
+  density: 1.0,
+  thickness: 2.8,
+  trail: 0.55,
+  brightness: 0.62,
+  lineCap: "butt",
+};
+
+function loadSavedParticleSettings() {
+  try {
+    const raw = localStorage.getItem("wrf-particle-settings");
+    if (!raw) return DEFAULT_PARTICLE_SETTINGS;
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_PARTICLE_SETTINGS, ...parsed };
+  } catch {
+    return DEFAULT_PARTICLE_SETTINGS;
+  }
+}
+
 export default function App() {
   // Navigasi 2 Menu Utama & Tema (Full UTC)
   const [activeMenu, setActiveMenu] = useState("dashboard"); // "dashboard" | "picture"
@@ -96,6 +118,31 @@ export default function App() {
   const [opacity, setOpacity] = useState(0.84);
   const [activeHour, setActiveHour] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
+
+  // State Pengaturan Visual Partikel Angin Ala Windy (Tersimpan di Browser User)
+  const [particleSettings, setParticleSettings] = useState(
+    loadSavedParticleSettings,
+  );
+  const [showParticleSettings, setShowParticleSettings] = useState(true);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        "wrf-particle-settings",
+        JSON.stringify(particleSettings),
+      );
+    } catch {
+      // Abaikan jika storage browser penuh / mode privat ketat
+    }
+  }, [particleSettings]);
+
+  const updateParticleSetting = (key, value) => {
+    setParticleSettings((prev) => ({ ...prev, [key]: value }));
+  };
+
+  const resetParticleSettings = () => {
+    setParticleSettings(DEFAULT_PARTICLE_SETTINGS);
+  };
 
   // State Fullscreen Peta Spasial
   const mapCardRef = useRef(null);
@@ -834,9 +881,171 @@ export default function App() {
                           Partikel
                         </button>
                       </div>
+
+                      {vectorMode === "particles" && (
+                        <button
+                          type="button"
+                          className={
+                            showParticleSettings
+                              ? "mini-pill pt-toggle-btn active"
+                              : "mini-pill pt-toggle-btn"
+                          }
+                          onClick={() => setShowParticleSettings((v) => !v)}
+                          title="Tampilkan / sembunyikan pengaturan visual partikel angin"
+                        >
+                          <SlidersHorizontal size={12} />
+                          Atur Visual
+                        </button>
+                      )}
                     </div>
                   )}
                 </div>
+
+                {/* Panel Pengaturan Visual Partikel Angin Ala Windy (Khusus Mode Partikel) */}
+                {isParticleWind && showParticleSettings && (
+                  <div className="particle-tuning-bar mono">
+                    <div className="pt-ctrl-item">
+                      <div className="pt-ctrl-head">
+                        <span>Kecepatan</span>
+                        <strong>{particleSettings.speed.toFixed(1)}×</strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={2.5}
+                        step={0.1}
+                        value={particleSettings.speed}
+                        onChange={(e) =>
+                          updateParticleSetting("speed", Number(e.target.value))
+                        }
+                      />
+                    </div>
+
+                    <div className="pt-ctrl-item">
+                      <div className="pt-ctrl-head">
+                        <span>Kerapatan</span>
+                        <strong>{particleSettings.density.toFixed(1)}×</strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={2.2}
+                        step={0.1}
+                        value={particleSettings.density}
+                        onChange={(e) =>
+                          updateParticleSetting(
+                            "density",
+                            Number(e.target.value),
+                          )
+                        }
+                      />
+                    </div>
+
+                    <div className="pt-ctrl-item">
+                      <div className="pt-ctrl-head">
+                        <span>Ketebalan</span>
+                        <strong>
+                          {particleSettings.thickness.toFixed(1)} px
+                        </strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.2}
+                        max={5.0}
+                        step={0.2}
+                        value={particleSettings.thickness}
+                        onChange={(e) =>
+                          updateParticleSetting(
+                            "thickness",
+                            Number(e.target.value),
+                          )
+                        }
+                      />
+                    </div>
+
+                    <div className="pt-ctrl-item">
+                      <div className="pt-ctrl-head">
+                        <span>Panjang Ekor</span>
+                        <strong>{particleSettings.trail.toFixed(2)}s</strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={1.1}
+                        step={0.05}
+                        value={particleSettings.trail}
+                        onChange={(e) =>
+                          updateParticleSetting("trail", Number(e.target.value))
+                        }
+                      />
+                    </div>
+
+                    <div className="pt-ctrl-item">
+                      <div className="pt-ctrl-head">
+                        <span>Kecerahan</span>
+                        <strong>
+                          {Math.round(particleSettings.brightness * 100)}%
+                        </strong>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.25}
+                        max={0.95}
+                        step={0.05}
+                        value={particleSettings.brightness}
+                        onChange={(e) =>
+                          updateParticleSetting(
+                            "brightness",
+                            Number(e.target.value),
+                          )
+                        }
+                      />
+                    </div>
+
+                    <div className="pt-ctrl-actions">
+                      <div className="seg-group">
+                        <button
+                          type="button"
+                          className={
+                            particleSettings.lineCap === "butt"
+                              ? "seg-btn active"
+                              : "seg-btn"
+                          }
+                          onClick={() =>
+                            updateParticleSetting("lineCap", "butt")
+                          }
+                          title="Ujung pita tegas ala Windy"
+                        >
+                          Pita
+                        </button>
+                        <button
+                          type="button"
+                          className={
+                            particleSettings.lineCap === "round"
+                              ? "seg-btn active"
+                              : "seg-btn"
+                          }
+                          onClick={() =>
+                            updateParticleSetting("lineCap", "round")
+                          }
+                          title="Ujung ekor membulat halus"
+                        >
+                          Bulat
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="mini-pill pt-reset-btn"
+                        onClick={resetParticleSettings}
+                        title="Kembalikan ke setelan standar Windy"
+                      >
+                        <RotateCcw size={12} />
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="map-viewport-wrap">
                   <WrfMap
@@ -856,6 +1065,7 @@ export default function App() {
                     isParticleMode={isParticleWind}
                     windLevel={windLevel}
                     windUvUrl={windUvUrl}
+                    particleSettings={particleSettings}
                   />
 
                   {/* Colorbar Kontinu */}

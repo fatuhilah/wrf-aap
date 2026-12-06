@@ -1769,3 +1769,75 @@ body {
   color: var(--text-muted);
   font-size: 0.68rem;
 }
+
+/* ================= PANEL KONTROL LIVE PARTIKEL ANGIN ALA WINDY ================= */
+.pt-toggle-btn,
+.pt-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.particle-tuning-bar {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(105px, 1fr)) auto;
+  align-items: center;
+  gap: 0.65rem 0.85rem;
+  padding: 0.52rem 0.85rem;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border-line);
+}
+
+.pt-ctrl-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pt-ctrl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.65rem;
+  color: var(--text-muted);
+}
+
+.pt-ctrl-head strong {
+  color: var(--text-main);
+  font-weight: 700;
+}
+
+.pt-ctrl-item input[type="range"] {
+  width: 100%;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--accent);
+}
+
+.pt-ctrl-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.45rem;
+  flex-wrap: nowrap;
+}
+
+@media (max-width: 1024px) {
+  .particle-tuning-bar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  .particle-tuning-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0.5rem 0.65rem;
+  }
+
+  .pt-ctrl-actions {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+}

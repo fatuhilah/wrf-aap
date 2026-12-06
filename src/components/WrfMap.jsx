@@ -3,6 +3,62 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { STATIONS, degToCompass } from "../constants/wrfConfig";
 
+// Nilai standar partikel ala Windy (dikalikan/disesuaikan live oleh slider user)
+const BASE_PARTICLE_CONFIG = {
+  areaPerParticlePx: 2100,
+  minParticles: 160,
+  maxParticles: 480,
+  baseSpeedPx: 12,
+  speedPerKt: 1.75,
+  maxSpeedPx: 68,
+  minVisibleKt: 0.35,
+  lineWidthBase: 2.8,
+  lineWidthStrong: 3.5,
+  trailDurationSec: 0.55,
+  lineCap: "butt",
+  baseAlpha: 0.62,
+  maxAlphaBoost: 0.28,
+  minLifeSec: 1.7,
+  maxLifeSec: 2.9,
+};
+
+function resolveParticleConfig(settings) {
+  if (!settings) return BASE_PARTICLE_CONFIG;
+  const speedMul = Math.max(0.2, Number(settings.speed ?? 1.0));
+  const densityMul = Math.max(0.2, Number(settings.density ?? 1.0));
+  const thickness = Math.max(0.8, Number(settings.thickness ?? 2.8));
+  const trailSec = Math.max(0.12, Number(settings.trail ?? 0.55));
+  const baseAlpha = Math.min(
+    0.95,
+    Math.max(0.15, Number(settings.brightness ?? 0.62)),
+  );
+  const lineCap = settings.lineCap === "round" ? "round" : "butt";
+
+  return {
+    areaPerParticlePx: Math.max(
+      750,
+      Math.round(BASE_PARTICLE_CONFIG.areaPerParticlePx / densityMul),
+    ),
+    minParticles: Math.round(BASE_PARTICLE_CONFIG.minParticles * densityMul),
+    maxParticles: Math.min(
+      960,
+      Math.round(BASE_PARTICLE_CONFIG.maxParticles * densityMul),
+    ),
+    baseSpeedPx: BASE_PARTICLE_CONFIG.baseSpeedPx * speedMul,
+    speedPerKt: BASE_PARTICLE_CONFIG.speedPerKt * speedMul,
+    maxSpeedPx: BASE_PARTICLE_CONFIG.maxSpeedPx * speedMul,
+    minVisibleKt: BASE_PARTICLE_CONFIG.minVisibleKt,
+    lineWidthBase: thickness,
+    lineWidthStrong: Number((thickness * 1.25).toFixed(2)),
+    trailDurationSec: trailSec,
+    lineCap,
+    baseAlpha,
+    maxAlphaBoost: Math.min(0.3, Math.max(0.04, 0.96 - baseAlpha)),
+    minLifeSec: BASE_PARTICLE_CONFIG.minLifeSec,
+    maxLifeSec: BASE_PARTICLE_CONFIG.maxLifeSec,
+  };
+}
+
 const TILE_LAYERS = {
   light: {
     url: "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
@@ -98,6 +154,7 @@ export default function WrfMap({
   isParticleMode = false,
   windLevel = "10m",
   windUvUrl = "",
+  particleSettings = null,
 }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
@@ -108,6 +165,7 @@ export default function WrfMap({
   const markersRef = useRef({});
   const prevDomainRef = useRef(null);
   const opacityRef = useRef(opacity);
+  const particleCfgRef = useRef(resolveParticleConfig(particleSettings));
   const onSelectStationRef = useRef(onSelectStation);
   const isZoomingRef = useRef(false);
 
@@ -121,6 +179,7 @@ export default function WrfMap({
   const [spotWind, setSpotWind] = useState(null);
 
   opacityRef.current = opacity;
+  particleCfgRef.current = resolveParticleConfig(particleSettings);
   onSelectStationRef.current = onSelectStation;
 
   // 1. Inisialisasi Peta, Panes, Canvas Partikel, Garis Runway 04/22 (44.4° True), & Marker WALS/SMD
@@ -498,7 +557,7 @@ export default function WrfMap({
     };
   }, [isParticleMode, windUvUrl, windLevel]);
 
-  // 8. Engine Animasi Partikel Angin 60 FPS ala Windy (Jejak Putih Halus Bergradasi)
+  // 8. Engine Animasi Partikel Angin Ala Windy (Membaca Slider Live via Ref Tanpa Reset Frame)
   useEffect(() => {
     const map = mapRef.current;
     const canvas = particleCanvasRef.current;
@@ -531,25 +590,27 @@ export default function WrfMap({
       return [sLat, wLon, nLat, eLon];
     };
 
-    const resetParticle = (p, box, randomAge = false) => {
+    const resetParticle = (p, box, nowSec, cfg, randomAge = false) => {
       const [sLat, wLon, nLat, eLon] = box;
       p.lat = sLat + Math.random() * (nLat - sLat);
       p.lon = wLon + Math.random() * (eLon - wLon);
-      p.maxAge = 55 + Math.floor(Math.random() * 55);
-      p.age = randomAge ? Math.floor(Math.random() * p.maxAge) : 0;
-      p.frameAcc = 0;
-      p.trail = [{ lat: p.lat, lon: p.lon }];
+      p.maxAgeSec =
+        cfg.minLifeSec + Math.random() * (cfg.maxLifeSec - cfg.minLifeSec);
+      p.ageSec = randomAge ? Math.random() * p.maxAgeSec * 0.85 : 0;
+      p.trail = [{ lat: p.lat, lon: p.lon, t: nowSec }];
       return p;
     };
 
-    const stepFrame = (now) => {
+    const stepFrame = (nowMs) => {
       animId = window.requestAnimationFrame(stepFrame);
-      const dt = Math.min(0.05, Math.max(0.008, (now - lastTs) / 1000));
-      lastTs = now;
+      const dt = Math.min(0.05, Math.max(0.002, (nowMs - lastTs) / 1000));
+      lastTs = nowMs;
+      const nowSec = nowMs * 0.001;
 
       const active = activeFieldRef.current;
       if (!active?.grid || !active?.level || isZoomingRef.current) return;
 
+      const cfg = particleCfgRef.current;
       const size = map.getSize();
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const targetW = Math.round(size.x * dpr);
@@ -577,17 +638,20 @@ export default function WrfMap({
       const domPxH = swPt.y - nePt.y;
       if (domPxW < 12 || domPxH < 12) return;
 
-      // Hitung jumlah partikel adaptif sesuai luas area domain yang terlihat di layar
+      // Hitung jumlah partikel adaptif sesuai slider Kerapatan user secara real-time
       const visW = Math.max(0, Math.min(size.x, nePt.x) - Math.max(0, swPt.x));
       const visH = Math.max(0, Math.min(size.y, swPt.y) - Math.max(0, nePt.y));
       const targetCount = Math.max(
-        220,
-        Math.min(620, Math.round((visW * visH) / 1550)),
+        cfg.minParticles,
+        Math.min(
+          cfg.maxParticles,
+          Math.round((visW * visH) / cfg.areaPerParticlePx),
+        ),
       );
 
       const spawnBox = getSpawnBox(bounds);
       while (particles.length < targetCount) {
-        particles.push(resetParticle({}, spawnBox, true));
+        particles.push(resetParticle({}, spawnBox, nowSec, cfg, true));
       }
       if (particles.length > targetCount) {
         particles.length = targetCount;
@@ -608,39 +672,40 @@ export default function WrfMap({
       ctx.rect(swPt.x, nePt.y, domPxW, domPxH);
       ctx.clip();
 
-      ctx.lineCap = "round";
+      ctx.lineCap = cfg.lineCap;
       ctx.lineJoin = "round";
-      ctx.shadowColor = "rgba(15, 23, 42, 0.34)";
-      ctx.shadowBlur = 2;
 
       const fadeMul = Math.min(1, Math.max(0.45, opacityRef.current));
 
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
-        p.age += 1;
+        p.ageSec += dt;
 
         if (
-          p.age >= p.maxAge ||
+          p.ageSec >= p.maxAgeSec ||
           p.lat < spawnBox[0] - 0.02 ||
           p.lat > spawnBox[2] + 0.02 ||
           p.lon < spawnBox[1] - 0.02 ||
           p.lon > spawnBox[3] + 0.02
         ) {
-          resetParticle(p, spawnBox, false);
+          resetParticle(p, spawnBox, nowSec, cfg, false);
           continue;
         }
 
         const uv = sampleWindBilinear(active.grid, active.level, p.lat, p.lon);
         if (!uv) {
-          resetParticle(p, spawnBox, false);
+          resetParticle(p, spawnBox, nowSec, cfg, false);
           continue;
         }
 
         const [u, v] = uv;
         const spd = Math.hypot(u, v);
 
-        if (spd > 0.15) {
-          const pxPerSec = Math.min(105, 8 + spd * 3.1);
+        if (spd > 0.12) {
+          const pxPerSec = Math.min(
+            cfg.maxSpeedPx,
+            cfg.baseSpeedPx + spd * cfg.speedPerKt,
+          );
           const stepPx = pxPerSec * dt;
           const cosLat = Math.cos((p.lat * Math.PI) / 180);
 
@@ -648,34 +713,48 @@ export default function WrfMap({
           p.lat += (v / spd) * stepPx * degLonPerPx * cosLat;
         }
 
-        p.frameAcc += 1;
-        if (p.frameAcc % 3 === 0) {
-          p.trail.push({ lat: p.lat, lon: p.lon });
-          if (p.trail.length > 8) p.trail.shift();
+        const lastNode = p.trail[p.trail.length - 1];
+        const [lx, ly] = projectPt(lastNode.lat, lastNode.lon);
+        const [xHead, yHead] = projectPt(p.lat, p.lon);
+
+        if (Math.hypot(xHead - lx, yHead - ly) >= 1.1) {
+          p.trail.push({ lat: p.lat, lon: p.lon, t: nowSec });
+        }
+        while (
+          p.trail.length > 1 &&
+          nowSec - p.trail[0].t > cfg.trailDurationSec
+        ) {
+          p.trail.shift();
         }
 
-        if (p.trail.length < 2 || spd < 0.35) continue;
+        if (spd < cfg.minVisibleKt) continue;
 
         const tail = p.trail[0];
         const [x0, y0] = projectPt(tail.lat, tail.lon);
-        const [xHead, yHead] = projectPt(p.lat, p.lon);
+        if (Math.hypot(xHead - x0, yHead - y0) < 1.8) continue;
 
-        if (Math.hypot(xHead - x0, yHead - y0) < 1.5) continue;
+        const lifeRatio = Math.min(1, p.ageSec / p.maxAgeSec);
+        const lifeEnv = Math.sin(Math.PI * lifeRatio);
+        const headAlpha =
+          (cfg.baseAlpha +
+            Math.min(cfg.maxAlphaBoost, (spd / 30) * cfg.maxAlphaBoost)) *
+          lifeEnv *
+          fadeMul;
 
-        const lifeEnv = Math.sin((Math.PI * p.age) / p.maxAge);
-        const headAlpha = (0.55 + Math.min(0.4, spd / 35)) * lifeEnv * fadeMul;
-        if (headAlpha < 0.06) continue;
+        if (headAlpha < 0.05) continue;
 
         const grad = ctx.createLinearGradient(x0, y0, xHead, yHead);
         grad.addColorStop(0, "rgba(255, 255, 255, 0)");
         grad.addColorStop(
-          0.55,
-          `rgba(255, 255, 255, ${(headAlpha * 0.45).toFixed(3)})`,
+          0.45,
+          `rgba(255, 255, 255, ${(headAlpha * 0.36).toFixed(3)})`,
         );
         grad.addColorStop(1, `rgba(255, 255, 255, ${headAlpha.toFixed(3)})`);
 
         ctx.strokeStyle = grad;
-        ctx.lineWidth = spd >= 15 ? 2.6 : 2.2;
+        ctx.lineWidth =
+          cfg.lineWidthBase +
+          Math.min(1, spd / 20) * (cfg.lineWidthStrong - cfg.lineWidthBase);
 
         ctx.beginPath();
         ctx.moveTo(x0, y0);
