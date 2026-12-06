@@ -1865,3 +1865,223 @@ body {
   border: 1px solid rgba(15, 23, 42, 0.55);
   flex-shrink: 0;
 }
+
+/* ================= HALAMAN LOGIN GLASSMORPHISM & TURNSTILE ================= */
+.wrf-login-screen {
+  position: relative;
+  min-height: 100dvh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.25rem;
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  overflow: hidden;
+}
+
+.wrf-login-backdrop {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at center,
+    rgba(15, 23, 42, 0.1) 0%,
+    rgba(15, 23, 42, 0.34) 100%
+  );
+  pointer-events: none;
+}
+
+.wrf-login-glass-card {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 395px;
+  padding: 2.15rem 1.9rem 1.7rem;
+  border-radius: 24px;
+  background: rgba(255, 255, 255, 0.07);
+  backdrop-filter: blur(8px) saturate(112%);
+  -webkit-backdrop-filter: blur(8px) saturate(112%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow:
+    0 18px 42px rgba(0, 0, 0, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+.wrf-login-title {
+  margin: 0;
+  text-align: center;
+  font-size: 2.2rem;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+}
+
+.wrf-login-subtitle {
+  margin: -0.35rem 0 0.35rem;
+  text-align: center;
+  font-size: 0.85rem;
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
+  line-height: 1.45;
+}
+
+.wrf-glass-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 50px;
+  padding: 0 0.95rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.42);
+  transition:
+    border-color 0.2s ease,
+    background 0.2s ease;
+}
+
+.wrf-glass-field:focus-within {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.85);
+}
+
+.wrf-field-icon {
+  color: rgba(255, 255, 255, 0.9);
+  flex-shrink: 0;
+  margin-right: 0.75rem;
+}
+
+.wrf-glass-field input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: #ffffff;
+  font-size: 0.92rem;
+}
+
+.wrf-glass-field input::placeholder {
+  color: rgba(255, 255, 255, 0.82);
+}
+
+.wrf-eye-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+  padding: 4px;
+  margin-left: 0.4rem;
+}
+
+.wrf-eye-btn:hover {
+  color: #ffffff;
+}
+
+.wrf-remember-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  font-size: 0.86rem;
+  color: rgba(255, 255, 255, 0.95);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.3);
+  cursor: pointer;
+  user-select: none;
+  margin-top: 0.05rem;
+}
+
+.wrf-remember-row input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.wrf-custom-check {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  background: rgba(255, 255, 255, 0.12);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #ffffff;
+  transition: all 0.18s ease;
+}
+
+.wrf-remember-row input:checked + .wrf-custom-check {
+  background: linear-gradient(135deg, #a8e063 0%, #38a169 100%);
+  border-color: rgba(255, 255, 255, 0.78);
+}
+
+.wrf-turnstile-wrap {
+  display: flex;
+  justify-content: center;
+  min-height: 65px;
+  overflow: hidden;
+}
+
+.wrf-login-error {
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  background: rgba(220, 38, 38, 0.4);
+  border: 1px solid rgba(252, 165, 165, 0.58);
+  color: #ffffff;
+  font-size: 0.78rem;
+  text-align: center;
+}
+
+.wrf-login-submit-btn {
+  height: 48px;
+  border-radius: 13px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: linear-gradient(90deg, #a8e063 0%, #58b368 55%, #2d8a5b 100%);
+  color: #ffffff;
+  font-size: 0.98rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(22, 101, 52, 0.34);
+  transition:
+    transform 0.16s ease,
+    filter 0.16s ease,
+    opacity 0.16s ease;
+}
+
+.wrf-login-submit-btn:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+
+.wrf-login-submit-btn:disabled {
+  opacity: 0.68;
+  cursor: wait;
+}
+
+.wrf-login-footer {
+  margin-top: 0.25rem;
+  text-align: center;
+  font-size: 0.68rem;
+  color: rgba(255, 255, 255, 0.85);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.35);
+}
+
+@media (max-width: 420px) {
+  .wrf-login-glass-card {
+    padding: 1.75rem 1.25rem 1.4rem;
+    border-radius: 20px;
+  }
+
+  .wrf-turnstile-wrap > div {
+    transform: scale(0.9);
+    transform-origin: center;
+  }
+}
