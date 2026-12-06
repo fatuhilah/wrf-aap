@@ -1068,7 +1068,7 @@ export default function App() {
                     particleSettings={particleSettings}
                   />
 
-                  {/* Colorbar Kontinu */}
+                  {/* Legenda Peta: Diskrit 2 Kategori (Potensi Awan) atau Colorbar Kontinu */}
                   <div className="map-legend-float">
                     <div className="legend-title-row">
                       <span>
@@ -1078,19 +1078,43 @@ export default function App() {
                           ? ` (${windLevel === "10m" ? "10m" : `${windLevel} hPa`})`
                           : ""}
                       </span>
-                      <span className="mono">{activeParam.unit}</span>
+                      <span className="mono">
+                        {activeParam.discreteLegend
+                          ? `Grid ${DOMAIN_META[domain]?.res}`
+                          : activeParam.unit}
+                      </span>
                     </div>
-                    <div
-                      className="legend-bar"
-                      style={{
-                        background: `linear-gradient(to right, ${activeParam.stops.join(", ")})`,
-                      }}
-                    />
-                    <div className="legend-ticks mono">
-                      {activeLegendTicks.map((t) => (
-                        <span key={t}>{t}</span>
-                      ))}
-                    </div>
+
+                    {activeParam.discreteLegend ? (
+                      <div className="discrete-legend-list">
+                        {activeParam.discreteLegend.map((item) => (
+                          <div
+                            key={item.label}
+                            className="discrete-legend-item"
+                          >
+                            <span
+                              className="discrete-swatch"
+                              style={{ backgroundColor: item.color }}
+                            />
+                            <span>{item.label}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : (
+                      <>
+                        <div
+                          className="legend-bar"
+                          style={{
+                            background: `linear-gradient(to right, ${activeParam.stops.join(", ")})`,
+                          }}
+                        />
+                        <div className="legend-ticks mono">
+                          {activeLegendTicks.map((t) => (
+                            <span key={t}>{t}</span>
+                          ))}
+                        </div>
+                      </>
+                    )}
                   </div>
                 </div>
 
