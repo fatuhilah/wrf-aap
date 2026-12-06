@@ -9,6 +9,7 @@ import { createClient } from "@supabase/supabase-js";
 import {
   Grid,
   LayoutDashboard,
+  LogOut,
   Moon,
   Pause,
   Play,
@@ -26,6 +27,7 @@ import {
   WindroseDiagram,
 } from "./components/WeatherCharts";
 import PictureGrid from "./components/PictureGrid";
+import LoginGate from "./components/LoginGate";
 import {
   DOMAIN_META,
   PARAM_GROUPS,
@@ -44,6 +46,26 @@ const supabase =
   SUPABASE_URL && SUPABASE_ANON_KEY
     ? createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
     : null;
+
+const AUTH_STORAGE_KEY = "wrf-auth-token";
+
+function readValidStoredToken() {
+  try {
+    const raw =
+      localStorage.getItem(AUTH_STORAGE_KEY) ||
+      sessionStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return "";
+    const expMs = Number(raw.split(".")[0]);
+    if (!Number.isFinite(expMs) || Date.now() > expMs) {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      sessionStorage.removeItem(AUTH_STORAGE_KEY);
+      return "";
+    }
+    return raw;
+  } catch {
+    return "";
+  }
+}
 
 const FALLBACK_DOMAINS = {
   d01: {
@@ -90,6 +112,53 @@ function loadSavedParticleSettings() {
 }
 
 export default function App() {
+  // State Autentikasi Sesi Login
+  const [authToken, setAuthToken] = useState(readValidStoredToken);
+  const isAuthenticated = Boolean(authToken);
+
+  const handleLoginSuccess = useCallback((token, rememberMe) => {
+    try {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      sessionStorage.removeItem(AUTH_STORAGE_KEY);
+      if (rememberMe) {
+        localStorage.setItem(AUTH_STORAGE_KEY, token);
+      } else {
+        sessionStorage.setItem(AUTH_STORAGE_KEY, token);
+      }
+    } catch {
+      // Abaikan kendala storage browser privat
+    }
+    setAuthToken(token);
+  }, []);
+
+  const handleLogout = useCallback(() => {
+    try {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+      sessionStorage.removeItem(AUTH_STORAGE_KEY);
+    } catch {
+      // Abaikan
+    }
+    setAuthToken("");
+  }, []);
+
+  // Verifikasi tanda tangan token ke server API saat halaman dimuat
+  useEffect(() => {
+    if (!authToken || authToken.endsWith(".dev_local")) return;
+    let cancelled = false;
+    fetch(`/api/login?token=${encodeURIComponent(authToken)}`)
+      .then((res) => {
+        if (!cancelled && res.status === 401) {
+          handleLogout();
+        }
+      })
+      .catch(() => {
+        // Biarkan sesi lokal tetap jalan jika jaringan sempat terputus
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authToken, handleLogout]);
+
   // Navigasi 2 Menu Utama & Tema (Full UTC)
   const [activeMenu, setActiveMenu] = useState("dashboard"); // "dashboard" | "picture"
   const [theme, setTheme] = useState(
@@ -220,7 +289,7 @@ export default function App() {
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
 
-  // Fetch data terbaru dari Supabase (sinkron manifest.json baru & bounds.json lama)
+  // Fetch data terbaru dari Supabase (hanya dipanggil setelah user lolos LoginGate)
   const fetchWrfData = useCallback(async () => {
     if (!supabase) {
       setLoading(false);
@@ -327,8 +396,10 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    fetchWrfData();
-  }, [fetchWrfData]);
+    if (isAuthenticated) {
+      fetchWrfData();
+    }
+  }, [isAuthenticated, fetchWrfData]);
 
   const stationPoints = useMemo(
     () => allPoints.filter((r) => r.station_code === activeStation),
@@ -481,6 +552,10 @@ export default function App() {
   const stationMeta = STATIONS[activeStation];
   const clampedHeroScroll = Math.min(scrollY, 360);
 
+  if (!isAuthenticated) {
+    return <LoginGate onLoginSuccess={handleLoginSuccess} />;
+  }
+
   return (
     <div className="app-root">
       {/* ================= STICKY TOP NAVBAR (2 MENU) ================= */}
@@ -551,6 +626,16 @@ export default function App() {
               title="Ganti Mode Terang / Gelap"
             >
               {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={handleLogout}
+              title="Keluar Sesi Login"
+              aria-label="Keluar Sesi Login"
+            >
+              <LogOut size={15} />
             </button>
           </div>
         </div>
