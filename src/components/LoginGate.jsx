@@ -172,7 +172,7 @@ export default function LoginGate({ onLoginSuccess }) {
       >
         <h1 className="wrf-login-title">Login</h1>
         <p className="wrf-login-subtitle">
-          Welcome back, please enter password to access WRF-ARW v4 Dashboard.
+          Welcome, please enter password to access WRF-ARW v4 Dashboard.
         </p>
 
         {/* Input Password + Tombol Show/Hide */}
@@ -231,9 +231,7 @@ export default function LoginGate({ onLoginSuccess }) {
           {submitting ? "Verifying..." : "Login"}
         </button>
 
-        <div className="wrf-login-footer mono">
-          Samarinda &amp; APT Pranoto (WALS) · ©️ 2026 Fatuh Hidayatullah
-        </div>
+        <div className="wrf-login-footer mono">©️ 2026 Fatuh Hidayatullah</div>
       </form>
     </div>
   );
